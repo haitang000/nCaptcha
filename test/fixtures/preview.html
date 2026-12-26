@@ -113,7 +113,7 @@
     };
     resetHint();
     widget = Captcha.render('#captcha', {
-      apiUrl: base + '/v1', action: 'demo', prewarm: false,
+      apiUrl: base + '/v1', action: 'demo', prewarm: mode === 'click',
       trigger: onSubmit ? submit : undefined,
       async onSuccess(token) {
         try {

@@ -37,7 +37,8 @@
 
 前端沿用 `Captcha.render()`。用户点一次“我不是机器人”即可提交，也可以聚焦后按回车或空格。后台自动完成 PoW 和必要的等待。通过后触发 `onSuccess(token)`，拒绝时提示重试，全程不显示图片或滑块。业务后端仍需调用 `consumeToken()` 或 `/siteverify` 核验并消费一次性令牌。
 
-- **表单提交**可用 `getToken()` 读取结果，或用 `await captcha.verify()` 等待已开始的验证。尚未点击时，直接调用 `verify()` 会收到 `CLICK_REQUIRED`。关闭预热（`prewarm: false`）也只需点一次。
+- **预热**默认开启。建议在表单显示时就调用 `Captcha.render()`，让 PoW 计算和最短等待与填写表单的时间重叠。组件识别出单击模式后，若预热凭证即将过期或已重置，指针再次进入按钮或按钮重新获得焦点时会按需预热。设置 `prewarm: false` 会将这些准备工作推迟到验证时。
+- **表单提交**可用 `getToken()` 读取结果，或用 `await captcha.verify()` 等待已开始的验证。尚未点击时，直接调用 `verify()` 会收到 `CLICK_REQUIRED`。使用 `trigger` 时，成功动画可以在令牌等待期间播放，`onSuccess` 仍会等令牌可用后才触发。
 - **判定**会核对按钮范围、按下和松开的顺序与时长、鼠标接近轨迹或键盘激活记录。触屏、触控笔和已停在按钮上的鼠标无需移动。缺少有效记录、自动化标记、机械轨迹、短时突发或综合风险过高会触发 `BEHAVIOR_REJECTED`。点击拒绝后要重新获取 PoW，组件会在下次点击时自动处理。
 - **请求校验**覆盖 `POST /pow` 和 `POST /verify` 两个阶段。直接调用核心 API 时，两次都要提供浏览器 `hints` 和服务端提取的 `requestHeaders`，包括一致的 User-Agent 以及语言或 Fetch Metadata。HTTP、Express 和 Fetch 适配器会自动提取请求头。旧版组件缺少单击记录，无法使用此模式。
 - **防重放**按 IP 在 `rateWindowMs` 内保存操作摘要，检查换用新 PoW 重复提交的操作。服务端不保存原始轨迹。切换验证方式后，旧方式的 PoW 和令牌不能用于新方式。

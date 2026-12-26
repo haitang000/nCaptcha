@@ -40,7 +40,7 @@ export function render(container, options = {}) {
   const lifetime = new AbortController();
   const clicks = createClickTracking(button, lifetime.signal);
   let controller = new AbortController(), task = null, prepared = null, proofTask = null, reportTask = null, token = null, expiresAt = 0, expiryTimer = null, dialog = null, cancelPuzzle = null, challengeId = null, destroyed = false;
-  let activeIntent;
+  let activeIntent, clickMode = false;
   const notify = (name, ...args) => { try { options[name]?.(...args); } catch (err) { console.error('[captcha] 回调异常', err); } };
   const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const agentSignal = createAgentTrap(host, lifetime.signal, () => {
@@ -134,6 +134,7 @@ export function render(container, options = {}) {
         const deadline = performance.now() + proof.expiresInMs - proof.roundTripMs;
         const click = proof.mode === 'click';
         if (click && (!Number.isInteger(proof.minSolveMs) || proof.minSolveMs < 0 || proof.minSolveMs >= proof.expiresInMs)) throw new CaptchaClientError('单击验证参数无效');
+        clickMode = click;
         const readyAt = click ? performance.now() + proof.minSolveMs : 0;
         const nonce = await solvePow({ ...proof, expiresInMs: Math.max(1, deadline - performance.now()) }, pending?.worker, signal);
         if (signal.aborted) throw abortError();
@@ -451,17 +452,22 @@ export function render(container, options = {}) {
         } else {
           result = prepareToken(result);
           if (loading) {
-            await loading.ready();
+            if (!click) await loading.ready();
             loading.reclaim();
           }
         }
         if (signal.aborted) throw abortError();
         if (!result) { state('idle', '我不是机器人'); return null; }
         const until = result.tokenExpiresAt;
-        await delay(Math.max(0, result.tokenUsableAt - performance.now()), signal);
+        // 单击成功反馈可覆盖最后一段等待，业务回调仍严格遵守令牌可用时间。
+        const overlap = click && loading ? (motion() ? 300 : 200) : 0;
+        const wait = result.tokenUsableAt - performance.now() - overlap;
+        if (wait > 0) await delay(wait, signal);
         if (loading && !agentSignal() && until > performance.now() + (motion() ? 1100 : 320)) {
-          await loading.showResult(true, checkmark);
+          await loading.showResult(true, checkmark, click);
         }
+        while (performance.now() < result.tokenUsableAt) await delay(result.tokenUsableAt - performance.now(), signal);
+        if (signal.aborted) throw abortError();
         if (agentSignal()) throw new CaptchaClientError('已检测到自动化代理，验证被拒绝', 'BOT_DETECTED');
         if (until <= performance.now()) throw new CaptchaClientError('令牌已过期，请重新验证', 'TOKEN_EXPIRED');
         token = result.token; expiresAt = until;
@@ -499,7 +505,15 @@ export function render(container, options = {}) {
     if (!trigger && motion() && !button.classList.contains('verified')) { const ripple = document.createElement('span'); ripple.className = 'ripple'; const r = button.getBoundingClientRect(); ripple.style.left = `${e.clientX ? e.clientX - r.left : r.width / 2}px`; ripple.style.top = `${e.clientY ? e.clientY - r.top : r.height / 2}px`; button.append(ripple); ripple.addEventListener('animationend', () => ripple.remove(), { once: true }); }
     void verify(activation).catch(() => {});
   }, { signal: lifetime.signal });
-  if (options.prewarm !== false) void prepareProof().catch(() => {});
+  if (options.prewarm !== false) {
+    const warm = () => {
+      if (clickMode && !destroyed && !task && !token && !agentSignal()) void prepareProof().catch(() => {});
+    };
+    void prepareProof().catch(() => {});
+    // 长时间填表或重置后，用户再次靠近按钮时按需补充凭证。
+    button.addEventListener('pointerenter', warm, { signal: lifetime.signal });
+    button.addEventListener('focus', warm, { signal: lifetime.signal });
+  }
   return { verify: () => verify(), getToken, reset, destroy() { if (destroyed) return; reset(); destroyed = true; lifetime.abort(); tracking.cleanup(); dialog?.remove(); host.remove(); notify('onStateChange', 'destroyed'); } };
 }
 export const Captcha = { render };

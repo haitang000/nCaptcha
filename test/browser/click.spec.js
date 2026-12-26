@@ -6,6 +6,43 @@ const widget = '.widget';
 const verifyUrl = '**/click/v1/verify';
 const mockToken = { token: 'a'.repeat(64), expiresInMs: 30000, usableAfterMs: 50 };
 
+test('单击重置后聚焦预热，成功反馈与等待并行且不提前交付令牌', async ({ page }) => {
+  await page.goto('/test');
+  await page.evaluate(() => {
+    document.querySelector('form').innerHTML = '<button type="button" id="send">提交</button>';
+    window.counts = { proof: 0, verify: 0 };
+    window.widget = Captcha.render('#one', {
+      trigger: '#send',
+      fetch: async url => {
+        if (url.includes('/pow')) {
+          counts.proof++;
+          return Response.json({ mode: 'click', minSolveMs: 0, prefix: '0'.repeat(32), bits: 0, expiresInMs: 30000 });
+        }
+        counts.verify++;
+        window.ready = performance.now() + 600;
+        return Response.json({ token: 'a'.repeat(64), usableAfterMs: 600, expiresInMs: 30000 });
+      },
+      onSuccess() { window.finished = performance.now(); },
+    });
+    const root = document.querySelector('.captcha-host').shadowRoot;
+    new MutationObserver(() => {
+      if (root.querySelector('.passed') && !window.feedback) {
+        window.feedback = { time: performance.now(), token: widget.getToken() };
+      }
+    }).observe(root, { subtree: true, attributes: true });
+  });
+  await page.evaluate(() => widget.reset());
+  await page.locator('#send').focus();
+  expect(await page.evaluate(() => counts)).toEqual({ proof: 2, verify: 0 });
+  await page.locator('#send').press('Enter');
+  await expect.poll(() => page.evaluate(() => !!window.finished)).toBe(true);
+  const result = await page.evaluate(() => ({ feedback, finished, ready, counts }));
+  expect(result.feedback.time).toBeLessThan(result.ready);
+  expect(result.feedback.token).toBeNull();
+  expect(result.finished).toBeGreaterThanOrEqual(result.ready);
+  expect(result.counts).toEqual({ proof: 2, verify: 1 });
+});
+
 test('真实单击服务拒绝自动化浏览器且不回退到图片', async ({ page }) => {
   const response = page.waitForResponse(verifyUrl);
   await page.goto('/test/click');

@@ -43,11 +43,11 @@ export function showLoading(root, signal, cancel, motion) {
       listen(signal, 'abort', close);
       listen(dlg, 'cancel', e => e.preventDefault());
     },
-    async showResult(passed, icon) {
+    async showResult(passed, icon, quick = false) {
       const shrink = !dlg.classList.contains('preparing');
       const animate = motion && dlg.animate;
       const from = dlg.getBoundingClientRect();
-      if (animate) {
+      if (animate && !quick) {
         await Promise.all([...dlg.children].map(child =>
           child.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, fill: 'forwards' }).finished));
         signal.throwIfAborted();
@@ -67,7 +67,7 @@ export function showLoading(root, signal, cancel, motion) {
       dlg.classList.add(passed ? 'passed' : 'failed');
       dlg.innerHTML = icon;
       if (!passed) void shakeDialog(dlg);
-      await delay(animate ? 540 : 320, signal);
+      await delay(quick ? (animate ? 320 : 200) : (animate ? 540 : 320), signal);
       dlg.classList.add('is-closing');
       await Promise.allSettled((dlg.getAnimations?.() ?? []).map(a => a.finished));
       signal.throwIfAborted();
