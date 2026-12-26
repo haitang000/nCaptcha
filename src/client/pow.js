@@ -8,15 +8,27 @@ export function delay(ms, signal) {
     signal.addEventListener('abort', onAbort, { once: true });
   });
 }
-export async function solvePow({ prefix, bits, expiresInMs }, workerUrl, signal) {
+// 与 /pow 并行下载脚本。在参数返回前加载失败也要记住，避免向已退出的 Worker 发消息。
+export function startPowWorker(url) {
+  if (typeof Worker === 'undefined') return null;
+  try {
+    const worker = new Worker(url);
+    const pending = { worker };
+    worker.onerror = event => {
+      event.preventDefault();
+      worker.terminate();
+      pending.worker = null;
+    };
+    return pending;
+  } catch { return null; }
+}
+export async function solvePow({ prefix, bits, expiresInMs }, worker, signal) {
   if (!Number.isInteger(bits) || bits < 0 || bits > 28 || typeof prefix !== 'string' || prefix.length > 128 || !Number.isFinite(expiresInMs) || expiresInMs <= 0) throw new Error('服务端返回了不正确的 PoW 参数');
   if (signal.aborted) throw abortError();
   if (!bits) return '0';
   const deadline = performance.now() + expiresInMs;
-  let worker;
   try {
-    if (typeof Worker !== 'undefined') {
-      worker = new Worker(workerUrl);
+    if (worker) {
       return await new Promise((resolve, reject) => {
         const stop = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); };
         const cancel = () => { stop(); reject(abortError()); };
@@ -28,7 +40,6 @@ export async function solvePow({ prefix, bits, expiresInMs }, workerUrl, signal)
       });
     }
   } catch (err) { if (signal.aborted) throw abortError(); }
-  finally { worker?.terminate(); }
   const passes = createPowChecker(prefix, bits);
   let nonce = 0;
   while (nonce <= 0x7fffffff && performance.now() < deadline) {

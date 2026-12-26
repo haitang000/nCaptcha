@@ -57,7 +57,10 @@ test('HTTP 单击直接签发可消费令牌，伪造请求头和频率不能放
 test('HTTP 完整严格验证 → 等待 → 后端带密钥核验 → 重放失败', async t => {
   const f = await serverFor(t, { minTokenAgeMs: 300 });
   const pow = await (await fetch(f.base + '/captcha/v1/pow?action=login')).json();
-  const { challenge } = await (await f.post('/verify', { action: 'login', pow: { prefix: pow.prefix, nonce: nonceFor(pow) } })).json();
+  const issued = await f.post('/verify', { action: 'login', pow: { prefix: pow.prefix, nonce: nonceFor(pow) } }, { 'Accept-Encoding': 'gzip' });
+  assert.equal(issued.headers.get('content-encoding'), 'gzip');
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  const { challenge } = await issued.json();
   assert.ok(challenge.image.startsWith('data:image/png;base64,')); assert.equal(challenge.answer, undefined);
   const result = await (await f.post('/challenge', { action: 'login', id: challenge.id, angle: -f.answer(challenge.id), trajectory: challengeTrajectory })).json();
   assert.equal((await f.post('/siteverify', { token: result.token, ip: '127.0.0.1', action: 'login' })).status, 401);
@@ -105,6 +108,19 @@ test('来源白名单、预检、核验不向浏览器开放、配置不泄露�
     const response = await fetch(f.base + '/captcha/assets/' + name);
     assert.equal(response.status, 200); assert.ok(!(await response.text()).includes(secret));
   }
+});
+test('静态资源按客户端能力压缩，禁用 gzip 时返回相同原文', async t => {
+  const { base } = await serverFor(t);
+  const asset = (encoding, method = 'GET') => fetch(base + '/captcha/assets/captcha.js', { method, headers: { 'Accept-Encoding': encoding } });
+  const raw = await asset('gzip;q=0, *');
+  assert.equal(raw.headers.get('content-encoding'), null);
+  const compressed = await asset('br, GZip; q=0.8');
+  assert.equal(compressed.headers.get('content-encoding'), 'gzip');
+  assert.equal(compressed.headers.get('vary'), 'Origin, Accept-Encoding');
+  assert.equal(await compressed.text(), await raw.text());
+  const head = await asset('gzip', 'HEAD');
+  assert.equal(head.headers.get('content-encoding'), 'gzip');
+  assert.equal(await head.text(), '');
 });
 test('格式错误、大小限制、请求限流与挂载路径', async t => {
   const f = await serverFor(t, { rateLimit: 2 });

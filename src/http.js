@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { isIP } from 'node:net';
 import fs from 'node:fs/promises';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { CaptchaError } from './error.js';
 import { normalizeIp, cloudflareClientIp } from './ip.js';
 import { pickRequestHeaders } from './request-assessment.js';
@@ -41,9 +43,24 @@ export async function readJson(req, maxBytes = 65536) {
     return body;
   } catch { throw new CaptchaError('INVALID_JSON', '请求 JSON 格式不正确'); }
 }
+const jsonHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, jsonHeaders);
   res.end(JSON.stringify(body));
+}
+const compress = promisify(gzip);
+async function sendLargeResponse(req, res, headers, data) {
+  res.setHeader('Vary', 'Origin, Accept-Encoding');
+  const acceptsGzip = (req.headers['accept-encoding'] ?? '').split(',').some(item => {
+    const match = /^gzip(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim());
+    return match && Number(match[1] ?? 1) > 0;
+  });
+  if (acceptsGzip && data.length >= 1024) {
+    data = await compress(data, { level: 1 });
+    res.setHeader('Content-Encoding', 'gzip');
+  }
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : data);
 }
 export function createHttpHandler(captcha, { basePath = '/captcha/v1', secret, allowedOrigins = [], trustedProxies = [], clientIpHeader = 'x-forwarded-for', assetPath = '/captcha/assets', onError = console.error } = {}) {
   if (!/^\/(?:[\w-]+\/?)*$/.test(basePath) || basePath.endsWith('/') || !/^\/[\w/-]+$/.test(assetPath) || assetPath.endsWith('/')) throw new TypeError('basePath/assetPath 必须为不带末尾斜杠的绝对路径');
@@ -72,8 +89,8 @@ export function createHttpHandler(captcha, { basePath = '/captcha/v1', secret, a
       }
       if (assetNames.has(asset) && ['GET', 'HEAD'].includes(req.method)) {
         const data = await fs.readFile(new URL(`../dist/${asset}`, import.meta.url));
-        res.writeHead(200, { 'Content-Type': asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'Cross-Origin-Resource-Policy': 'cross-origin' });
-        res.end(req.method === 'HEAD' ? undefined : data); return true;
+        await sendLargeResponse(req, res, { 'Content-Type': asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'Cross-Origin-Resource-Policy': 'cross-origin' }, data);
+        return true;
       }
       if (['/siteverify', '/reputation', '/intent'].includes(route)) {
         // 验证端点不向浏览器开放；浏览器组件永远不需要后端密钥。
@@ -97,7 +114,9 @@ export function createHttpHandler(captcha, { basePath = '/captcha/v1', secret, a
       if (methods[route] && req.method === 'POST') {
         const body = await readJson(req);
         const result = await captcha[methods[route]]({ ...body, ip, requestHeaders });
-        sendJson(res, 200, route === '/cancel' ? { cancelled: result } : result); return true;
+        if (result?.challenge) await sendLargeResponse(req, res, jsonHeaders, JSON.stringify(result));
+        else sendJson(res, 200, route === '/cancel' ? { cancelled: result } : result);
+        return true;
       }
       throw new CaptchaError('NOT_FOUND', '验证码接口不存在或请求方法不正确', 404);
     } catch (err) {

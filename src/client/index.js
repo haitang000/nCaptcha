@@ -2,7 +2,7 @@ import { createTracking, createChallengeTracking, createClickTracking } from './
 import { isSliderKey, keyboardValue } from './keyboard.js';
 import { createChallengeView, validChallenge } from './challenge-view.js';
 import { showLoading, expandChallenge, shakeDialog } from './launch.js';
-import { solvePow, delay, abortError } from './pow.js';
+import { startPowWorker, solvePow, delay, abortError } from './pow.js';
 import { createAgentTrap } from './agent-trap.js';
 
 const defaultAssets = new URL('./', import.meta.url).href;
@@ -126,17 +126,20 @@ export function render(container, options = {}) {
           activeIntent = intent;
         } finally { clearTimeout(timer); signal.removeEventListener('abort', aborted); }
       }
-      const proof = await request(`/pow?action=${encodeURIComponent(action)}`, { hints: tracking.getHints() }, signal);
-      if (signal.aborted) throw abortError();
-      agentSignal.update(proof.agent);
-      const deadline = performance.now() + proof.expiresInMs - proof.roundTripMs;
-      const click = proof.mode === 'click';
-      if (click && (!Number.isInteger(proof.minSolveMs) || proof.minSolveMs < 0 || proof.minSolveMs >= proof.expiresInMs)) throw new CaptchaClientError('单击验证参数无效');
-      const readyAt = click ? performance.now() + proof.minSolveMs : 0;
-      const nonce = await solvePow({ ...proof, expiresInMs: Math.max(1, deadline - performance.now()) }, options.workerUrl ?? new URL('pow-worker.js', assets).href, signal);
-      if (signal.aborted) throw abortError();
-      prepared = { pow: { prefix: proof.prefix, nonce }, deadline, click, readyAt };
-      return prepared.pow;
+      const pending = startPowWorker(options.workerUrl ?? new URL('pow-worker.js', assets).href);
+      try {
+        const proof = await request(`/pow?action=${encodeURIComponent(action)}`, { hints: tracking.getHints() }, signal);
+        if (signal.aborted) throw abortError();
+        agentSignal.update(proof.agent);
+        const deadline = performance.now() + proof.expiresInMs - proof.roundTripMs;
+        const click = proof.mode === 'click';
+        if (click && (!Number.isInteger(proof.minSolveMs) || proof.minSolveMs < 0 || proof.minSolveMs >= proof.expiresInMs)) throw new CaptchaClientError('单击验证参数无效');
+        const readyAt = click ? performance.now() + proof.minSolveMs : 0;
+        const nonce = await solvePow({ ...proof, expiresInMs: Math.max(1, deadline - performance.now()) }, pending?.worker, signal);
+        if (signal.aborted) throw abortError();
+        prepared = { pow: { prefix: proof.prefix, nonce }, deadline, click, readyAt };
+        return prepared.pow;
+      } finally { pending?.worker?.terminate(); }
     })();
     proofTask = job;
     void job.finally(() => { if (proofTask === job) proofTask = null; }).catch(() => {});

@@ -41,7 +41,9 @@ for (const format of ['script', 'esm']) for (const fallback of [false, true]) {
     const { challenge } = await (await issued).json();
     await expect(page.locator('dialog[open]')).toBeVisible();
     expect(await page.evaluate(() => clientError)).toEqual({ name: 'CaptchaClientError', code: 'TEST_ERROR', isError: true });
-    expect(await page.evaluate(() => powWorkerMessages)).toBe(1);
+    // 404 可能先于 /pow 返回，此时直接回退。
+    expect(await page.evaluate(() => powWorkerMessages)).toBeGreaterThanOrEqual(fallback ? 0 : 1);
+    expect(await page.evaluate(() => powWorkerMessages)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => powWorkerErrors)).toBe(fallback ? 1 : 0);
     const state = await (await page.request.get('/state')).json();
     await page.waitForTimeout(120);

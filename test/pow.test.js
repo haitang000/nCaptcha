@@ -37,7 +37,7 @@ test('通用 SHA-256 保持正确，覆盖填充边界、多字节和多块消�
 
 test('无 Worker 回退仍返回原生算法接受的最小 nonce', async () => {
   assert.equal(typeof globalThis.Worker, 'undefined');
-  const nonce = await solvePow({ prefix, bits: 12, expiresInMs: 10000 }, '/unused-worker.js', new AbortController().signal);
+  const nonce = await solvePow({ prefix, bits: 12, expiresInMs: 10000 }, null, new AbortController().signal);
   assert.equal(nativePasses(prefix, nonce, 12), true);
   for (let value = 0; value < Number(nonce); value++) assert.equal(nativePasses(prefix, value, 12), false);
 });
@@ -46,9 +46,9 @@ test('主线程回退计算中可取消，零难度和非法输入保持原有�
   assert.equal(typeof globalThis.Worker, 'undefined');
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 0);
-  await assert.rejects(solvePow({ prefix, bits: 28, expiresInMs: 10000 }, '/unused-worker.js', controller.signal), { name: 'AbortError' });
+  await assert.rejects(solvePow({ prefix, bits: 28, expiresInMs: 10000 }, null, controller.signal), { name: 'AbortError' });
   const signal = new AbortController().signal;
-  assert.equal(await solvePow({ prefix: '', bits: 0, expiresInMs: 1000 }, '/unused-worker.js', signal), '0');
-  for (const bits of [-1, 29, NaN, 1.5]) await assert.rejects(solvePow({ prefix, bits, expiresInMs: 1000 }, '/unused-worker.js', signal), /PoW 参数/);
-  await assert.rejects(solvePow({ prefix, bits: 12, expiresInMs: 1000 }, '/unused-worker.js', AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(await solvePow({ prefix: '', bits: 0, expiresInMs: 1000 }, null, signal), '0');
+  for (const bits of [-1, 29, NaN, 1.5]) await assert.rejects(solvePow({ prefix, bits, expiresInMs: 1000 }, null, signal), /PoW 参数/);
+  await assert.rejects(solvePow({ prefix, bits: 12, expiresInMs: 1000 }, null, AbortSignal.abort()), { name: 'AbortError' });
 });
