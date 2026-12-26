@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assessChallengeBehavior } from '../src/index.js';
 import { behaviorScenarios } from '../test/fixtures/behavior-scenarios.js';
+import { assessClickBehavior } from '../src/click.js';
+import { clickScenarios } from '../test/fixtures/click-scenarios.js';
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--output-dir' || !args[1])) throw new Error('用法：npm run test:assessment -- [--output-dir <目录>]');
@@ -19,6 +21,12 @@ const results = behaviorScenarios.map(({ input, ...scenario }) => {
 });
 const summarize = rows => ({ samples: rows.length, accepted: rows.filter(row => row.assessment.passed).length,
   rejected: rows.filter(row => !row.assessment.passed).length, regressions: rows.filter(row => !row.matchesExpectation).length });
+const clicks = clickScenarios.map(({ name, input, headers, expectedPass, reason }) => {
+  const { passed, reasons } = assessClickBehavior(input, { requestHeaders: headers });
+  return { name, expectedPass, assessment: { passed, reasons }, matchesExpectation: passed === expectedPass && (!reason || reasons.includes(reason)) };
+});
+const click = { summary: summarize(clicks), allowed: summarize(clicks.filter(row => row.expectedPass)),
+  blocked: summarize(clicks.filter(row => !row.expectedPass)), results: clicks };
 const dimensions = Object.fromEntries(Object.keys(results[0].assessment.dimensions).map(name => [name,
   Object.fromEntries(['pass', 'fail', 'info', 'unavailable'].map(status => [status, results.filter(row => row.assessment.dimensions[name].status === status).length]))]));
 const report = {
@@ -28,11 +36,17 @@ const report = {
   summary: summarize(results),
   cohorts: { humanLike: summarize(results.filter(row => row.label === 'human-like')), scripted: summarize(results.filter(row => row.label === 'scripted')) },
   groups: Object.fromEntries([...new Set(results.map(row => row.group))].map(group => [group, summarize(results.filter(row => row.group === group))])),
-  dimensions, results,
+  dimensions, results, click,
 };
 const human = report.cohorts.humanLike, scripted = report.cohorts.scripted;
+const clickSummary = `单击验证共 ${click.summary.samples} 个合成场景，正常操作通过 ${click.allowed.accepted}/${click.allowed.samples}，异常操作拦截 ${click.blocked.rejected}/${click.blocked.samples}，回归失败 ${click.summary.regressions} 个。`;
 const lines = [
   '# 多维人机验证行为评测', '', report.scope, '',
+  '## 单击验证', '', clickSummary, '',
+  '| 场景 | 预期 | 实际 | 匹配 | 拒绝原因 |', '| --- | --- | --- | --- | --- |',
+  ...clicks.map(row => `| ${row.name} | ${row.expectedPass ? '通过' : '拒绝'} | ${row.assessment.passed ? '通过' : '拒绝'} | ${row.matchesExpectation ? '是' : '否'} | ${row.assessment.reasons.join(', ') || '—'} |`), '',
+  '此处仅评估单次交互及其请求环境。浏览器信号可以伪造。跨请求校验、去重、限流和令牌消费由集成测试覆盖。', '',
+  '## 图片验证', '',
   `共 ${report.summary.samples} 个场景，预期匹配 ${report.summary.samples - report.summary.regressions} 个，回归失败 ${report.summary.regressions} 个。`, '',
   `类真人合成样本：通过 ${human.accepted}/${human.samples}，拒绝 ${human.rejected}。脚本合成样本：拒绝 ${scripted.rejected}/${scripted.samples}，通过 ${scripted.accepted}。`, '',
   '## 维度覆盖', '', '| 维度 | 通过 | 失败 | 仅观察 | 无数据 |', '| --- | ---: | ---: | ---: | ---: |',
@@ -47,7 +61,8 @@ const lines = [
 await fs.mkdir(outputDir, { recursive: true });
 await fs.writeFile(path.join(outputDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 await fs.writeFile(path.join(outputDir, 'report.md'), lines.join('\n'));
-console.log(`多维评测：${report.summary.samples} 个场景，${report.summary.regressions} 个回归失败。`);
+console.log(clickSummary);
+console.log(`图片评测共 ${report.summary.samples} 个场景，${report.summary.regressions} 个回归失败。`);
 console.log(`类真人样本通过 ${human.accepted}/${human.samples}；脚本样本拒绝 ${scripted.rejected}/${scripted.samples}（包含已知可伪造样本）。`);
 console.log(`报告：${path.join(outputDir, 'report.md')}\n详细数据：${path.join(outputDir, 'report.json')}`);
-if (report.summary.regressions) process.exitCode = 1;
+if (report.summary.regressions || click.summary.regressions) process.exitCode = 1;

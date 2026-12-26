@@ -16,6 +16,14 @@ createHttpHandler(engine, { secret: 'x'.repeat(32), allowedOrigins: ['https://ex
 createExpressMiddleware(engine);
 const widget: Widget = render(document.body, { requestTimeoutMs: 15000, onSuccess(token) { token.toUpperCase(); }, onStateChange(state) { console.log(state); } });
 const context = { ip: '127.0.0.1', action: 'login' };
+const clickEngine = createCaptcha({ mode: 'click' });
+const clickPow = await clickEngine.createPow(context);
+if (clickPow.mode === 'click') {
+  const minSolveMs: number | undefined = clickPow.minSolveMs;
+  await clickEngine.verifyBehavior({ ...context, pow: { prefix: clickPow.prefix, nonce: '0' },
+    click: { pointer: 'keyboard', key: 'Enter', holdMs: 0, elapsedMs: 950, trusted: true, visible: true, webdriver: false } });
+}
+await clickEngine.close();
 const intentEngine = createCaptcha({ requireIntent: true, challengeRateLimit: 10, sessionChallengeRateLimit: 5, intentTtlMs: 600000, requirePrivateImages: true, minPrivateImages: 32, imagesDir: '/private/puzzles' });
 const intentBinding = { ...context, sessionId: 'server-session', intentId: 'server-operation' };
 const intentResult = await intentEngine.createIntent(intentBinding);

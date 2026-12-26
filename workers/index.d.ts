@@ -9,7 +9,7 @@ export interface WorkerEnv {
   CAPTCHA_IPQS_TIMEOUT_MS?: string; CAPTCHA_IPQS_CACHE_TTL_MS?: string;
   CAPTCHA_IPQS_STRICTNESS?: string; CAPTCHA_IPQS_BLOCK_SCORE?: string;
   CAPTCHA_ALLOWED_ORIGINS?: string;
-  CAPTCHA_MODE?: 'normal' | 'strict';
+  CAPTCHA_MODE?: 'normal' | 'strict' | 'click';
   CAPTCHA_ENABLED?: 'true' | 'false';
   CAPTCHA_BASE_PATH?: string; CAPTCHA_ASSET_PATH?: string;
   CAPTCHA_POW_BITS?: string; CAPTCHA_TOLERANCE?: string;

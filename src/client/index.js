@@ -1,4 +1,4 @@
-import { createTracking, createChallengeTracking } from './tracking.js';
+import { createTracking, createChallengeTracking, createClickTracking } from './tracking.js';
 import { isRotationKey, keyboardAngle } from './keyboard.js';
 import { solvePow, delay, abortError } from './pow.js';
 import { createAgentTrap } from './agent-trap.js';
@@ -31,6 +31,7 @@ export function render(container, options = {}) {
   const button = root.querySelector('button'), label = root.querySelector('.label'), mark = root.querySelector('.mark'), feedback = root.querySelector('.feedback');
   const tracking = createTracking(button, form);
   const lifetime = new AbortController();
+  const clicks = createClickTracking(button, lifetime.signal);
   let controller = new AbortController(), task = null, prepared = null, proofTask = null, reportTask = null, token = null, expiresAt = 0, expiryTimer = null, dialog = null, cancelPuzzle = null, challengeId = null, destroyed = false;
   let activeIntent;
   const notify = (name, ...args) => { try { options[name]?.(...args); } catch (err) { console.error('[captcha] 回调异常', err); } };
@@ -114,9 +115,12 @@ export function render(container, options = {}) {
       if (signal.aborted) throw abortError();
       agentSignal.update(proof.agent);
       const deadline = performance.now() + proof.expiresInMs - proof.roundTripMs;
+      const click = proof.mode === 'click';
+      if (click && (!Number.isInteger(proof.minSolveMs) || proof.minSolveMs < 0 || proof.minSolveMs >= proof.expiresInMs)) throw new CaptchaClientError('单击验证参数无效');
+      const readyAt = click ? performance.now() + proof.minSolveMs : 0;
       const nonce = await solvePow({ ...proof, expiresInMs: Math.max(1, deadline - performance.now()) }, options.workerUrl ?? new URL('pow-worker.js', assets).href, signal);
       if (signal.aborted) throw abortError();
-      prepared = { pow: { prefix: proof.prefix, nonce }, deadline };
+      prepared = { pow: { prefix: proof.prefix, nonce }, deadline, click, readyAt };
       return prepared.pow;
     })();
     proofTask = job;
@@ -350,12 +354,13 @@ export function render(container, options = {}) {
     controller.abort(); cancelPuzzle?.(); controller = new AbortController();
     clearTimeout(expiryTimer); expiryTimer = null; token = null; expiresAt = 0; prepared = null; proofTask = null; reportTask = null; task = null;
     activeIntent = undefined;
+    clicks.reset();
     agentSignal.clear();
     if (agentSignal()) state('error', '已标记为机器人', '已检测到自动化代理，验证被拒绝');
     else state('idle', '我不是机器人');
   }
   function getToken() { if (agentSignal()) return null; if (token && performance.now() >= expiresAt) { reset(); notify('onExpire'); } return token; }
-  function verify() {
+  function verify(activation) {
     if (destroyed) return Promise.reject(new CaptchaClientError('组件已销毁', 'DESTROYED'));
     if (getToken()) return Promise.resolve(token);
     if (task) return task;
@@ -363,9 +368,16 @@ export function render(container, options = {}) {
     const job = (async () => {
       state('loading', '正在验证');
       try {
-        const pow = await prepareProof(); prepared = null;
-        let result = await request('/verify', { pow, trajectory: tracking.getTrajectory(), formBehavior: tracking.getFormBehavior(), hints: tracking.getHints() }, signal);
+        const pow = await prepareProof(signal);
         if (signal.aborted) throw abortError();
+        const { click, readyAt } = prepared;
+        if (click && !activation && !agentSignal()) throw new CaptchaClientError('请点击验证按钮，或聚焦后按回车或空格', 'CLICK_REQUIRED');
+        prepared = null;
+        if (readyAt > performance.now()) await delay(readyAt - performance.now() + 5, signal);
+        const behavior = click ? activation : { trajectory: tracking.getTrajectory(), formBehavior: tracking.getFormBehavior(), hints: tracking.getHints() };
+        let result = await request('/verify', { pow, ...behavior }, signal);
+        if (signal.aborted) throw abortError();
+        if (click && result.challenge) throw new CaptchaClientError('单击验证响应无效');
         result = result.challenge ? await puzzle(result.challenge, signal) : prepareToken(result);
         if (signal.aborted) throw abortError();
         if (!result) { state('idle', '我不是机器人'); return null; }
@@ -387,11 +399,16 @@ export function render(container, options = {}) {
     return job;
   }
   button.addEventListener('click', e => {
+    const activation = clicks.take(e);
+    if (activation) {
+      activation.hints = { ...tracking.getHints(), pointer: activation.click.pointer };
+      activation.formBehavior = tracking.getFormBehavior();
+    }
     if (motion() && !button.classList.contains('verified')) { const ripple = document.createElement('span'); ripple.className = 'ripple'; const r = button.getBoundingClientRect(); ripple.style.left = `${e.clientX ? e.clientX - r.left : r.width / 2}px`; ripple.style.top = `${e.clientY ? e.clientY - r.top : r.height / 2}px`; button.append(ripple); ripple.addEventListener('animationend', () => ripple.remove(), { once: true }); }
-    void verify().catch(() => {});
+    void verify(activation).catch(() => {});
   }, { signal: lifetime.signal });
   if (options.prewarm !== false) void prepareProof().catch(() => {});
-  return { verify, getToken, reset, destroy() { if (destroyed) return; reset(); destroyed = true; lifetime.abort(); tracking.cleanup(); dialog?.remove(); host.remove(); notify('onStateChange', 'destroyed'); } };
+  return { verify: () => verify(), getToken, reset, destroy() { if (destroyed) return; reset(); destroyed = true; lifetime.abort(); tracking.cleanup(); dialog?.remove(); host.remove(); notify('onStateChange', 'destroyed'); } };
 }
 export const Captcha = { render };
 export default Captcha;

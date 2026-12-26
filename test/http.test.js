@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createHttpHandler, createExpressMiddleware, getClientIp } from '../src/http.js';
 import { configFromEnv } from '../src/server.js';
 import { fixture, nonceFor, challengeTrajectory } from './helpers.js';
+import { clickHeaders, clickSample } from './fixtures/click-scenarios.js';
 const secret = 'test-secret-for-backend-only-123456789';
 async function serverFor(t, options = {}, httpOptions = {}) {
   const f = fixture(options);
@@ -34,6 +35,25 @@ test('HTTP POST PoW 接收环境提示，只采用实际请求头和服务端频
   const invalid = await f.post('/pow', { ...body, hints: { ...hints, vw: -1 } });
   assert.equal(invalid.status, 400); assert.equal((await invalid.json()).code, 'INVALID_INPUT');
 });
+test('HTTP 单击直接签发可消费令牌，伪造请求头和频率不能放行', async t => {
+  const f = await serverFor(t, { mode: 'click', challengeRounds: 2 });
+  const sample = { ...clickSample('touch'), action: 'login' };
+  const issue = async () => {
+    const proof = await (await f.post('/pow', { hints: sample.hints, action: 'login' }, clickHeaders)).json();
+    assert.equal(proof.mode, 'click');
+    return { ...sample, pow: { prefix: proof.prefix, nonce: nonceFor(proof) } };
+  };
+  const spoof = await f.post('/verify', { ...await issue(), requestHeaders: clickHeaders, frequency: { count: 0 } }, { 'User-Agent': 'curl/8' });
+  assert.equal(spoof.status, 403);
+  assert.deepEqual(Object.keys(await spoof.json()).sort(), ['code', 'error']);
+  const result = await (await f.post('/verify', await issue(), clickHeaders)).json();
+  assert.equal(result.challenge, undefined); assert.equal(result.requestAssessment, undefined);
+  const consume = async () => (await f.post('/siteverify', { token: result.token, ip: '127.0.0.1', action: 'login' },
+    { Authorization: 'Bearer ' + secret })).json();
+  assert.deepEqual(await consume(), { success: true });
+  assert.deepEqual(await consume(), { success: false });
+});
+
 test('HTTP 完整严格验证 → 等待 → 后端带密钥核验 → 重放失败', async t => {
   const f = await serverFor(t, { minTokenAgeMs: 300 });
   const pow = await (await fetch(f.base + '/captcha/v1/pow?action=login')).json();

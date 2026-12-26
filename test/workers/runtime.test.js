@@ -5,6 +5,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { nonceFor, challengeTrajectory, keyboardForAngle } from '../helpers.js';
 import { behaviorScenarios } from '../fixtures/behavior-scenarios.js';
+import { clickHeaders, clickSample } from '../fixtures/click-scenarios.js';
 import { chromium } from '@playwright/test';
 import { rotateByKeyboard } from '../browser/keyboard-helper.js';
 
@@ -32,6 +33,36 @@ before(async () => {
 after(async () => { await mf?.dispose(); });
 const get = (path, ip = '192.0.2.1', headers = {}) => mf.dispatchFetch('https://captcha.example' + path, { headers: { 'CF-Connecting-IP': ip, ...headers } });
 const post = (path, body, ip = '192.0.2.1', headers = {}) => mf.dispatchFetch('https://captcha.example/captcha/v1' + path, { method: 'POST', headers: { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+test('Workers 单击模式跨 DO 重建保留 PoW、行为去重和一次性令牌', async t => {
+  const worker = new Miniflare({ ...convertV4MiniflareOptions({ cf: false, workers: [{
+    name: 'click', modules: true, scriptPath: '.workers/test-bundle.js', compatibilityDate: '2026-10-01',
+    durableObjects: { CAPTCHA_STATE: { className: 'CaptchaDurableObject', useSQLite: true } },
+    assets: { directory: fileURLToPath(new URL('../../dist/', import.meta.url)), binding: 'ASSETS', run_worker_first: true, routerConfig: { has_user_worker: true } },
+    bindings: { CAPTCHA_SECRET: secret, CAPTCHA_MODE: 'click', CAPTCHA_POW_BITS: '3', CAPTCHA_MIN_SOLVE_MS: '0', CAPTCHA_MIN_TOKEN_AGE_MS: '0' },
+  }] }), unsafeInspectDurableObjects: true });
+  t.after(() => worker.dispose());
+  await worker.ready;
+  const ip = '192.0.2.200', sample = clickSample();
+  const send = (path, body, headers) => worker.dispatchFetch('https://captcha.example/captcha/v1/' + path, {
+    method: 'POST', headers: { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json', ...clickHeaders, ...headers },
+    body: JSON.stringify(body),
+  });
+  const issueClick = async () => {
+    const proof = await (await send('pow', { hints: sample.hints })).json();
+    assert.equal(proof.mode, 'click');
+    return { ...sample, pow: { prefix: proof.prefix, nonce: nonceFor(proof) } };
+  };
+  const first = await issueClick();
+  await worker.unsafeEvictDurableObject('click', 'CaptchaDurableObject', { name: ip });
+  const result = await (await send('verify', first)).json();
+  assert.ok(result.token); assert.equal(result.challenge, undefined);
+  await worker.unsafeEvictDurableObject('click', 'CaptchaDurableObject', { name: ip });
+  assert.equal((await send('verify', await issueClick())).status, 403);
+  const consume = async () => (await send('siteverify', { ip, token: result.token }, { Authorization: 'Bearer ' + secret })).json();
+  assert.deepEqual(await consume(), { success: true });
+  assert.deepEqual(await consume(), { success: false });
+});
 
 test('真实 Workers POST PoW 使用可信请求头和持久频率，环境报告跨 DO 重建保留', async () => {
   const ip = '192.0.2.201';

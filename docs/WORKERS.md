@@ -14,6 +14,8 @@ npm run workers:dev
 
 Wrangler 自动构建客户端与题图库。本地默认地址为 `http://127.0.0.1:8789`，健康检查是 `GET /health`。服务仅提供验证码 API 和四个组件资源，根路径 `/` 返回 404。`.dev.vars` 仅供本地使用，已加入忽略规则，不进入分发包。
 
+要使用[单击验证](../README.md#单击验证)，在 `wrangler.jsonc` 的 `vars` 里设置 `"CAPTCHA_MODE": "click"` 并同步更新组件。用户点击一次即可提交，服务端直接返回令牌或拒绝结果。单击模式下无需私有题库，默认构建仍会打包内置图片，运行时不会加载题图。两种模式均建议开启 `CAPTCHA_REQUIRE_INTENT`，并由业务后端核验令牌。
+
 前端接入：
 
 ```html
@@ -26,7 +28,7 @@ Wrangler 自动构建客户端与题图库。本地默认地址为 `http://127.0
     // 跨域 Worker 脚本受限时，将 pow-worker.js 放到业务同源目录：
     // workerUrl: '/captcha/pow-worker.js',
   });
-  // 在业务表单 submit 中 await captcha.verify()，将 token 交给业务后端。
+  // 单击模式请先点击验证按钮。在表单 submit 中 await captcha.verify() 取得 token 交给业务后端。
 </script>
 ```
 
@@ -82,7 +84,7 @@ npm run build:workers -- --images-dir ./.private-puzzles --private
 
 业务后端通过 Bearer 密钥调用 `POST /captcha/v1/intent`，发送真实访客 `{ip, action, sessionId, intentId}`；浏览器将返回的 `intent` 传给组件的 `intent` 选项。后端消费时向 `/siteverify` 发送同一服务端会话和操作标识。两个受保护接口都按请求体中由可信业务后端提供的访客 IP 路由；公开接口继续只采用 Cloudflare 平台 IP。绑定流程、前端回调和错误码见主 README 的“生产加固与会话绑定”。
 
-同一会话在一个 IP 所属对象内有独立发题预算，每组新题扣一次，换 action 或 intentId 不会重置。默认连续通过两题后才签发 Token。跨 IP 的会话/账号总预算应在业务后端实施，验证码通过后业务接口也继续限流。
+同一会话在一个 IP 所属对象内有独立预算，每组新题或每次单击评估扣一次，换 action 或 intentId 不会重置。图片模式默认连续通过两题后才签发 Token。跨 IP 的会话/账号总预算应在业务后端实施，验证码通过后业务接口也继续限流。
 
 本地也支持绝对路径；云端 CI 应使用随源码提供的相对目录。无有效 PNG 时构建失败。`CAPTCHA_IMAGES_DIR` 仅适用于 Node 服务，Workers 不读取服务器目录。内置 10 张图片用于示例，均按明确的上下方向线索筛选，可换成自己的题库；来源与筛选标准见 [题图库说明](../assets/puzzles/README.md)。
 

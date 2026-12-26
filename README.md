@@ -1,6 +1,6 @@
 # nCaptcha
 
-**nCaptcha** 是一个可自托管、零运行时依赖的人机验证码系统：结合 **前端自适应 SHA-256 工作量证明（PoW）**、**高质感图片回正** 与 **微观轨迹行为动力学分析**。原生支持 Node.js (≥22.5) 与 Cloudflare Workers（SQLite Durable Objects），客户端构建产物仅 4 个极小静态文件。
+**nCaptcha** 是一个可自托管、零运行时依赖的人机验证码系统。支持[单击验证](#单击验证)和图片回正，两种模式都使用自适应 SHA-256 工作量证明（PoW）与行为分析。可运行在 Node.js (≥22.5) 和 Cloudflare Workers（SQLite Durable Objects）上。
 
 ---
 
@@ -17,7 +17,22 @@
 
 ## 🚀 快速开始
 
-以下示例保留本地演示与旧接入兼容性。生产部署请先完成[生产加固与会话绑定](#生产加固与会话绑定)，提供独立私有题库并启用后端意图凭据。
+生产部署请先完成[生产加固与会话绑定](#生产加固与会话绑定)。两种模式都建议启用后端意图凭据，图片模式还需准备独立私有题库。
+
+### 单击验证
+
+在 Node 服务端用 `createCaptcha({ mode: 'click' })` 启用。独立服务在 `.env` 设置 `CAPTCHA_MODE=click`，Workers 在 `wrangler.jsonc` 的 `vars` 设置 `"CAPTCHA_MODE": "click"`。从源码运行时先执行 `npm run build`，同步更新服务端和浏览器资源。默认 `strict` 和兼容别名 `normal` 仍要求回正图片，浏览器不能自行切换模式。
+
+前端沿用 `Captcha.render()`。用户点一次“我不是机器人”即可提交，也可以聚焦后按回车或空格。后台自动完成 PoW 和必要的等待。通过后触发 `onSuccess(token)`，拒绝时提示重试，全程不显示图片或滑块。业务后端仍需调用 `consumeToken()` 或 `/siteverify` 核验并消费一次性令牌。
+
+- **表单提交**可用 `getToken()` 读取结果，或用 `await captcha.verify()` 等待已开始的验证。尚未点击时，直接调用 `verify()` 会收到 `CLICK_REQUIRED`。关闭预热（`prewarm: false`）也只需点一次。
+- **判定**会核对按钮范围、按下和松开的顺序与时长、鼠标接近轨迹或键盘激活记录。触屏、触控笔和已停在按钮上的鼠标无需移动。缺少有效记录、自动化标记、机械轨迹、短时突发或综合风险过高会触发 `BEHAVIOR_REJECTED`。点击拒绝后要重新获取 PoW，组件会在下次点击时自动处理。
+- **请求校验**覆盖 `POST /pow` 和 `POST /verify` 两个阶段。直接调用核心 API 时，两次都要提供浏览器 `hints` 和服务端提取的 `requestHeaders`，包括一致的 User-Agent 以及语言或 Fetch Metadata。HTTP、Express 和 Fetch 适配器会自动提取请求头。旧版组件缺少单击记录，无法使用此模式。
+- **防重放**按 IP 在 `rateWindowMs` 内保存操作摘要，检查换用新 PoW 重复提交的操作。服务端不保存原始轨迹。切换验证方式后，旧方式的 PoW 和令牌不能用于新方式。
+
+浏览器上报的行为可以伪造。单击模式适合低风险操作，高风险业务建议保留图片模式，并在业务端实施会话绑定和限流。`npm run test:assessment` 在 `test-results/assessment/report.md` 中分别列出两种模式的合成样本结果，线上误拒率和漏判率需要用有标注的实际流量评估。
+
+在源码目录执行 `npm run build`，再运行 `node test/browser-server.js`，可在 [本地单击示例](http://127.0.0.1:18877/test/click) 试用。测试服务器使用低难度 PoW，仅用于本地联调。
 
 ### 通过 npm 接入
 
@@ -142,7 +157,7 @@ npm run workers:deploy
 </script>
 ```
 
-> **常用方法**：`verify()`（触发验证并拉取弹窗）、`getToken()`（获取有效令牌）、`reset()`（重置）、`destroy()`（销毁）。  
+> **常用方法**包括 `verify()`（启动图片验证或等待已开始的单击验证）、`getToken()`（获取有效令牌）、`reset()`（重置）、`destroy()`（销毁）。
 > **样式定制**：可在容器上覆盖 CSS 变量，如 `--captcha-accent`、`--captcha-button-radius`、`--captcha-dialog-radius` 等。
 
 ---
@@ -215,7 +230,7 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 | 路径 | 访问权限 | 说明 |
 | :--- | :--- | :--- |
 | `POST /captcha/v1/pow` | 公开 | 携带 `action`、`hints` 获取自适应 PoW；兼容原有 `GET /pow?action=...` |
-| `POST /captcha/v1/verify` | 公开 | 提交 PoW，换取图片挑战 |
+| `POST /captcha/v1/verify` | 公开 | 提交 PoW 和行为数据，图片模式返回挑战，单击模式通过后直接返回令牌 |
 | `POST /captcha/v1/challenge` | 公开 | 提交回正角度与交互轨迹，通过后返回下一题或令牌 |
 | `POST /captcha/v1/cancel` | 公开 | 取消并释放题目 |
 | `POST /captcha/v1/compat` | 当前轮次票据 | 自动化兼容诱饵：标记所属轮次并返回 `BOT_DETECTED`，不提供绕过验证的能力 |
@@ -228,16 +243,16 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 
 | 参数 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `mode` | `CAPTCHA_MODE` | `'strict'` | 运行模式（`strict` 强制图片挑战） |
+| `mode` | `CAPTCHA_MODE` | `'strict'` | `click` 单击验证，`strict` 和 `normal` 图片验证 |
 | `powBits` | `CAPTCHA_POW_BITS` | `20` | PoW 基础难度 (0~28)，频繁失败动态累加 |
 | `tolerance` | `CAPTCHA_TOLERANCE` | `10` | 回正角度容差 (±10°) |
-| `minSolveMs` | `CAPTCHA_MIN_SOLVE_MS` | `1000` | 最短求解耗时 (ms)，防脚本瞬发 |
+| `minSolveMs` | `CAPTCHA_MIN_SOLVE_MS` | `1000` | 最短等待时间 (ms)，单击模式从 PoW 签发时起算，图片模式从每次出图起算 |
 | `tokenTtlMs` | `CAPTCHA_TOKEN_TTL_MS` | `300000` | 令牌有效期 (5 分钟) |
 | `rateLimit` | `CAPTCHA_RATE_LIMIT` | `60` / 10m | 单 IP 请求频次上限 |
 | `challengeTries` | `CAPTCHA_CHALLENGE_TRIES` | `1` | 每题答案提交次数；过早提交不会消耗次数 |
-| `challengeRounds` | `CAPTCHA_CHALLENGE_ROUNDS` | `2` | 签发令牌所需连续通过的题数，可设为 1–5 |
-| `challengeRateLimit` | `CAPTCHA_CHALLENGE_RATE_LIMIT` | `10` / 窗口 | 单 IP 开始新一组题的预算 |
-| `sessionChallengeRateLimit` | `CAPTCHA_SESSION_CHALLENGE_RATE_LIMIT` | `5` / 窗口 | 已绑定会话开始新一组题的预算，更换操作 ID 不重置 |
+| `challengeRounds` | `CAPTCHA_CHALLENGE_ROUNDS` | `2` | 图片模式连续通过的题数，可设为 1–5 |
+| `challengeRateLimit` | `CAPTCHA_CHALLENGE_RATE_LIMIT` | `10` / 窗口 | 单 IP 预算，每次单击评估或开始新一组图片扣一次 |
+| `sessionChallengeRateLimit` | `CAPTCHA_SESSION_CHALLENGE_RATE_LIMIT` | `5` / 窗口 | 已绑定会话的单击或图片预算，更换操作 ID 不重置 |
 | `requireIntent` | `CAPTCHA_REQUIRE_INTENT` | `false` | 要求后端签发的业务意图凭据；Node 独立服务生产环境默认 true |
 | `intentTtlMs` | `CAPTCHA_INTENT_TTL_MS` | `600000` | 整个业务意图的最长有效期，不因重试延长 |
 | `requirePrivateImages` | `CAPTCHA_REQUIRE_PRIVATE_IMAGES` | `false` | 强制独立私有题库；Node 独立服务生产环境默认 true |
@@ -249,7 +264,7 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 
 升级时同步更新服务端和浏览器组件。自定义客户端应处理 `POST /challenge` 或 `solveChallenge()` 返回的 `{ challenge }`，继续展示下一张图片，收到 `{ token, ... }` 后再提交业务操作。启用两题时，升级前已签发且尚未消费的单题令牌会失效。
 
-生产建议同时开启以下配置。Node 独立服务在 `NODE_ENV=production` 且未显式设置对应开关时默认开启；库内嵌和 Workers 为兼容旧接入，需要显式开启。旧客户端未提供意图时返回 `INTENT_REQUIRED`，不能通过自报 `sessionId`、`intentId` 或关闭开关降级。
+图片模式建议同时开启以下配置，单击模式只需启用业务意图，运行时不加载题库。Node 独立服务在 `NODE_ENV=production` 且未显式设置对应开关时默认开启。库内嵌和 Workers 需要显式开启。旧客户端未提供意图时返回 `INTENT_REQUIRED`，不能通过自报 `sessionId`、`intentId` 或关闭开关降级。
 
 ```dotenv
 CAPTCHA_REQUIRE_INTENT=true
@@ -306,7 +321,7 @@ Node HTTP、Express 和 Web Fetch / Workers 适配器从实际请求提取 `User
 
 请求频率直接复用真实 IP 的原子限流记录，包含配置窗口内的次数、配额利用率和最近 10 秒的突发次数；窗口短于 10 秒时使用较短窗口。所有 action 共用同 IP 记录，包含当前请求，不采用请求体自报频率。至少累计 12 次请求后，窗口利用率达到 50% 才计入频率风险；突发阈值为 `max(12, ceil(rateLimit * 25%))`。不足 12 次的少量请求不会因频率额外加难度，超过原有配额继续返回 HTTP 429 和 `Retry-After`。
 
-规则风险分范围为 0–100：低于 25 保持原难度，25–49 额外增加 1 位 PoW，50 及以上增加 2 位，与 IP 信誉和失败次数的惩罚叠加，总难度仍不超过 28 位。此分数不是机器人概率。环境差异只调整获取题目时的计算成本，图片答案、行为校验、最短等待和一次性令牌要求继续执行。旧客户端不提供新增提示也可验证，全部来源缺失时报告 `unknown`。
+规则风险分范围为 0–100。低于 25 保持原难度，25–49 额外增加 1 位 PoW，50 及以上增加 2 位，与 IP 信誉和失败次数的惩罚叠加，总难度仍不超过 28 位。该分数不代表机器人概率。图片模式只用它调整计算成本，兼容未提供新增提示的旧客户端。单击模式还会综合两阶段的请求风险、IP 信誉及近期失败记录决定是否签发令牌。
 
 可通过导出的 `assessRequestContext(hints, options)` 单独评定，或通过 `assessChallengeBehavior(input, options)` 一并获取新增的 `browser`、`timezone`、`headers`、`frequency`、`language` 五个维度和 `risk`。`options` 可提供 `requestHeaders`、`frequency`、`nowMs`，便于离线重放；直接嵌入核心时，这些请求头应由业务服务端从真实请求提取。
 
@@ -320,7 +335,7 @@ const report = assessRequestContext(
 console.log(report.risk); // { score: 0, level: 'low', signals: [], powBits: 0 }
 ```
 
-PoW、挑战和令牌的服务端状态仅保存数值指标、布尔结果及风险原因，保留本轮最高风险报告，随原记录 TTL 到期；不保存 Cookie、Authorization、原始请求头、时区名称或语言列表。公开验证码响应不返回详细评分。
+PoW、挑战和令牌的服务端状态保留本轮最高风险报告，随原记录 TTL 到期。单击模式还保存本轮 User-Agent 的摘要。服务端不保存 Cookie、Authorization、原始请求头、时区名称或语言列表。公开验证码响应不返回详细评分。
 
 ### IP 信誉检测：Blackbox 与 Cloudflare Tunnel
 
@@ -343,7 +358,7 @@ Blackbox v1 无需 API Key，按访客 IP 查询 `https://blackbox.ipinfo.app/ap
 | `N` | `status: "ok"`，`listed: false` | 保持基础难度；未命中不等于安全 |
 | `E`、超时、HTTP 错误或无效响应 | `status: "unavailable"`，不提供 `listed` | 继续原有完整验证 |
 
-Blackbox 报告的 `fraudScore` 始终为 `null`、`risk` 为 `unknown`，通过 `listed` 判断命中，不把 `Y` / `N` 硬转换为 100 / 0 分。命中只增加 PoW，不自动封禁。新增难度与本地失败次数的惩罚叠加，总上限仍为 28 位；始终需要完成原有图片和行为验证。Blackbox 服务端自身可能缓存结果最长 30 天，检测能力与更新时效见[官方文档](https://blackbox.ipinfo.app/)。
+Blackbox 报告的 `fraudScore` 始终为 `null`、`risk` 为 `unknown`，通过 `listed` 判断命中。命中会增加 PoW 难度，单击模式还会把它计入综合风险。单独命中不会自动封禁。新增难度与本地失败次数的惩罚叠加，总上限仍为 28 位。Blackbox 服务端自身可能缓存结果最长 30 天，检测能力与更新时效见[官方文档](https://blackbox.ipinfo.app/)。
 
 | `createCaptcha` 参数 | 环境变量 | 默认值 |
 | :--- | :--- | :--- |

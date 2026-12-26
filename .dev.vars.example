@@ -2,11 +2,13 @@
 CAPTCHA_SECRET="replace-with-your-own-random-secret-at-least-32-characters"
 # 默认 Blackbox v1，无需 API Key。
 CAPTCHA_IP_REPUTATION_PROVIDER="blackbox"
+# 单击验证可取消下一行注释。部署时在 wrangler.jsonc 的 vars 中设置同名配置。
+# CAPTCHA_MODE="click"
 CAPTCHA_CHALLENGE_ROUNDS="2"
 CAPTCHA_CHALLENGE_TRIES="1"
 CAPTCHA_CHALLENGE_RATE_LIMIT="10"
 CAPTCHA_SESSION_CHALLENGE_RATE_LIMIT="5"
-# 生产启用以下两项，并先完成业务后端意图签发和 --private 题库构建。
+# 生产启用业务后端意图签发。图片模式还应启用私有题库并完成 --private 构建。
 CAPTCHA_REQUIRE_INTENT="false"
 CAPTCHA_REQUIRE_PRIVATE_IMAGES="false"
 # CAPTCHA_BLACKBOX_TIMEOUT_MS="2500"

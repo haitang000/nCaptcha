@@ -1,5 +1,5 @@
-/** normal 已弃用，作为 strict 的兼容别名；启用时始终要求图片挑战。 */
-export type Mode = 'normal' | 'strict';
+/** strict（默认）和兼容别名 normal 要求图片挑战。click 只接受单击验证。 */
+export type Mode = 'normal' | 'strict' | 'click';
 export type Pointer = 'mouse' | 'touch' | 'pen' | 'keyboard';
 export interface Context { ip: string; action?: string; /** 浏览器只能携带业务后端签发的凭据。 */ intent?: string }
 export interface IntentBinding { sessionId: string; intentId: string }
@@ -30,6 +30,11 @@ export interface IpqsOptions extends BlackboxOptions {
 /** 隐藏 DOM 蜜罐字段；非空表示自动化代理，返回 BOT_DETECTED 并拒绝本次验证。 */
 export interface AgentSignal { agentSignal?: string }
 export interface Point { x: number; y: number; t: number }
+/** elapsedMs 从组件初始化或重置起算。指针轨迹最后两点分别为按下和松开。 */
+export type ClickBehavior = { trusted: boolean; visible: boolean; webdriver: boolean; elapsedMs: number } & (
+  | { pointer: 'mouse' | 'touch' | 'pen'; target: { x: number; y: number; width: number; height: number } }
+  | { pointer: 'keyboard'; key: 'Enter' | ' '; holdMs: number }
+);
 export interface KeyboardBehavior { startAngle: number; events: { key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter'; control: 'range' | 'stage'; t: number }[] }
 export interface FormBehavior { totalMs: number; focusOrder: string[]; fields: Record<string, { n: number; meanGap: number; varGap: number }> }
 export interface Hints { dpr: number; sw: number; sh: number; tz: number; lang: string[]; vw?: number; vh?: number; timeZone?: string; pointer?: Pointer; coarse?: boolean }
@@ -57,7 +62,7 @@ export function assessChallengeBehavior(input: { angle: number; pointer?: Pointe
 export type AgentSource = 'fastpass' | 'compat-event' | 'canary-token' | 'fallback-api';
 /** 每轮诱饵票据及假令牌；token 不能通过业务核验。 */
 export interface AgentLures { ticket: string; token: string; expiresInMs: number }
-export interface Pow { prefix: string; bits: number; expiresInMs: number; agent?: AgentLures }
+export interface Pow { prefix: string; bits: number; expiresInMs: number; agent?: AgentLures; mode?: 'click'; minSolveMs?: number }
 export interface TokenResult { token: string; expiresInMs: number; usableAfterMs: number; agent?: AgentLures }
 export interface Challenge { id: string; image: string; expiresInMs: number; round?: number; rounds?: number; agent?: AgentLures }
 export type StateChange<T, R> = { value: T; ttlMs: number; result?: R } | { value?: undefined; ttlMs?: number; result?: R };
@@ -76,7 +81,7 @@ export interface CaptchaOptions {
   enabled?: boolean; mode?: Mode; powBits?: number; tolerance?: number;
   minSolveMs?: number; minTokenAgeMs?: number; tokenTtlMs?: number; challengeTtlMs?: number; powTtlMs?: number;
   maxChallengesPerIp?: number; challengeTries?: number; rateLimit?: number; rateWindowMs?: number;
-  /** 默认连续通过两题后签发令牌。 */
+  /** 图片模式默认连续通过两题后签发令牌。 */
   challengeRounds?: number;
   /** 每组新题扣一次预算；失败、取消和更换 action 不退还。 */
   challengeRateLimit?: number; sessionChallengeRateLimit?: number;
@@ -98,7 +103,8 @@ export interface CaptchaInstance {
   createPow(context: Context & RequestMetadata & { hints?: Hints | null }): Promise<Pow>;
   /** 命中诱饵时标记该轮次并以 BOT_DETECTED 拒绝；重复上报不重复计罚。 */
   reportAgent(input: Context & { ticket: string; source: AgentSource; token?: string }): Promise<never>;
-  verifyBehavior(input: Context & RequestMetadata & AgentSignal & { pow?: { prefix: string; nonce: string }; trajectory?: Point[] | null; formBehavior?: FormBehavior | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
+  /** click 模式需要 click、hints 及真实请求头。仅指针操作需要 trajectory。 */
+  verifyBehavior(input: Context & RequestMetadata & AgentSignal & { pow?: { prefix: string; nonce: string }; click?: ClickBehavior; trajectory?: Point[] | null; formBehavior?: FormBehavior | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
   /** 指针操作需本轮轨迹；键盘操作还需可重放到提交角度的 keyboard 记录。最后一题通过后返回令牌。 */
   solveChallenge(input: Context & RequestMetadata & AgentSignal & { id: string; angle: number; pointer?: Pointer; trajectory?: Point[] | null; keyboard?: KeyboardBehavior | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
   cancelChallenge(input: Context & { id: string }): Promise<boolean>;

@@ -41,6 +41,62 @@ export function createChallengeTracking(element) {
   };
 }
 
+// 只截取本次按下前的短轨迹和成对的按下、松开事件。PoW 可能到点击后才开始。
+export function createClickTracking(button, signal) {
+  const doc = button.ownerDocument, win = doc.defaultView;
+  const moves = [];
+  let startedAt = performance.now(), press = null;
+  const listen = (target, type, fn) => target.addEventListener(type, fn, { capture: true, passive: true, signal });
+  const clear = () => { press = null; moves.length = 0; };
+  listen(doc, 'pointermove', e => {
+    if (press || !e.isTrusted || e.pointerType !== 'mouse' || e.buttons) return;
+    pushPoint(moves, e);
+    if (moves.length > 48) moves.shift();
+  });
+  listen(button, 'pointerdown', e => {
+    if (!e.isTrusted || !e.isPrimary || e.button !== 0) { clear(); return; }
+    const rect = button.getBoundingClientRect(), now = performance.now();
+    const points = e.pointerType === 'mouse' ? moves.filter(p => now - p.t <= 1500 && p.t < now) : [];
+    points.push({ x: Math.round(e.clientX), y: Math.round(e.clientY), t: now });
+    press = { id: e.pointerId, pointer: e.pointerType, points,
+      target: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } };
+    moves.length = 0;
+  });
+  listen(button, 'pointerup', e => {
+    if (!press || !e.isTrusted || !e.isPrimary || e.button !== 0 || e.pointerId !== press.id || e.pointerType !== press.pointer) {
+      clear(); return;
+    }
+    const before = press.points.length;
+    pushPoint(press.points, e);
+    if (press.points.length === before) { clear(); return; }
+    press.released = performance.now();
+  });
+  listen(button, 'keydown', e => {
+    if (!e.isTrusted || e.repeat || !['Enter', ' '].includes(e.key)) return;
+    press = { pointer: 'keyboard', key: e.key, t: performance.now() };
+  });
+  listen(button, 'pointercancel', clear);
+  listen(button, 'blur', clear);
+  listen(doc, 'visibilitychange', clear);
+  return {
+    take(event) {
+      const active = press, now = performance.now();
+      clear();
+      if (!event.isTrusted || !active) return null;
+      const click = { pointer: active.pointer, trusted: true, visible: doc.visibilityState === 'visible',
+        webdriver: win.navigator.webdriver === true, elapsedMs: now - startedAt };
+      if (active.pointer === 'keyboard') {
+        if (event.detail !== 0) return null;
+        return { click: { ...click, key: active.key, holdMs: now - active.t }, trajectory: null };
+      }
+      if (!active.released || now - active.released > 1000 || event.detail < 1 ||
+        (event.pointerType && event.pointerType !== active.pointer)) return null;
+      return { click: { ...click, target: active.target }, trajectory: sampleTrajectory(active.points, 50, 2) };
+    },
+    reset() { clear(); startedAt = performance.now(); },
+  };
+}
+
 export function createTracking(anchor, form) {
   const listeners = new AbortController();
   const { signal } = listeners;

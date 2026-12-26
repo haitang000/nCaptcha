@@ -64,7 +64,17 @@ try {
   assert.equal(await c.consumeToken({...binding,sessionId:'another-session',token:boundResult.token}),false);
   assert.equal(await c.consumeToken({...binding,token:boundResult.token}),true);
   assert.equal(await c.consumeToken({...binding,token:boundResult.token}),false);
-  console.log('安装后的包：库、题图、HTTP 静态资源及一次性业务消费均通过。');
+  c.setMode('click');
+  const browser = {...ctx,hints:{dpr:1,sw:1024,sh:768,vw:900,vh:600,lang:['zh'],tz:0,pointer:'touch'},
+    requestHeaders:{'user-agent':'Mozilla/5.0','accept-language':'zh'}};
+  const clickPow = await c.createPow(browser);
+  assert.equal(clickPow.mode,'click');
+  const clicked = await c.verifyBehavior({...browser,pow:{prefix:clickPow.prefix,nonce:'0'},
+    click:{pointer:'touch',trusted:true,visible:true,webdriver:false,elapsedMs:900,target:{x:0,y:0,width:160,height:48}},
+    trajectory:[{x:22,y:21,t:0},{x:22,y:21,t:85}]});
+  assert.equal(await c.consumeToken({...ctx,token:clicked.token}),true);
+  assert.equal(await c.consumeToken({...ctx,token:clicked.token}),false);
+  console.log('安装后的包已通过单击、图片、HTTP 静态资源及一次性业务消费测试。');
 } finally { server.closeAllConnections(); await new Promise(r=>server.close(r)); await c.close(); await memory.close(); }
 `);
 console.log(run(process.execPath, ['verify.mjs'], directory).trim());

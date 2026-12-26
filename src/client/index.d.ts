@@ -10,7 +10,7 @@ export interface WidgetOptions {
   onError?: (error: Error) => void; onStateChange?: (state: CaptchaState) => void;
 }
 export interface Widget {
-  /** 用户取消返回 null；reset/destroy 使进行中的任务以 AbortError 拒绝。 */
+  /** click 模式可复用验证中或已通过的结果，尚未点击时抛出 CLICK_REQUIRED。取消返回 null，reset/destroy 以 AbortError 拒绝。 */
   verify(): Promise<string | null>;
   getToken(): string | null;
   reset(): void;
