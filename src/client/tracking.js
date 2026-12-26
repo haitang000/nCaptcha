@@ -16,7 +16,7 @@ function pushPoint(points, event) {
 }
 
 // 每轮图片挑战单独采集；捕获阶段记录松手，确保 change/submit 前已有完整轨迹。
-export function createChallengeTracking(element) {
+export function createChallengeTracking(element, puzzle = false) {
   const listeners = new AbortController(), points = [];
   const initialPointer = element.ownerDocument.defaultView.matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
   let pointer = initialPointer, keyboard = null, startedAt = performance.now();
@@ -28,9 +28,9 @@ export function createChallengeTracking(element) {
   const listen = (type, fn) => element.addEventListener(type, fn, { capture: true, passive: true, signal: listeners.signal });
   for (const type of ['pointerdown', 'pointermove', 'pointerup']) listen(type, record);
   return {
-    recordKey(key, control, angle) {
+    recordKey(key, control, value) {
       pointer = 'keyboard';
-      keyboard ??= { startAngle: Math.round(angle) % 360, events: [] };
+      keyboard ??= puzzle ? { startPosition: value, events: [] } : { startAngle: Math.round(value) % 360, events: [] };
       // 隐私模式下时钟可能被降精度；保留按键顺序，不丢弃同一时间格内的调整。
       const t = Math.max(performance.now() - startedAt, (keyboard.events.at(-1)?.t ?? -1) + .001);
       if (keyboard.events.length <= 512) keyboard.events.push({ key, control, t });

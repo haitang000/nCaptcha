@@ -15,7 +15,19 @@ await riskEngine.close();
 createHttpHandler(engine, { secret: 'x'.repeat(32), allowedOrigins: ['https://example.com'] });
 createExpressMiddleware(engine);
 const widget: Widget = render(document.body, { requestTimeoutMs: 15000, onSuccess(token) { token.toUpperCase(); }, onStateChange(state) { console.log(state); } });
+render(document.body, { trigger: '#submit' }).destroy();
+render(document.body, { trigger: document.createElement('button') }).destroy();
 const context = { ip: '127.0.0.1', action: 'login' };
+const puzzle = createCaptcha({ mode: 'puzzle', puzzleTolerance: 4 });
+const round = await puzzle.verifyBehavior({ ...context, pow: { prefix: 'a'.repeat(32), nonce: '1' } });
+if ('challenge' in round && round.challenge.mode === 'puzzle') {
+  const { id, piece, pieceY } = round.challenge;
+  piece.toUpperCase(); pieceY.toFixed();
+  await puzzle.solveChallenge({ ...context, id, position: 0, pointer: 'keyboard', keyboard: { startPosition: 0, events: [{ key: 'Enter', control: 'stage', t: 100 }] } });
+  // @ts-expect-error 拼图位置与回正角度互斥
+  await puzzle.solveChallenge({ ...context, id, position: 0, angle: 0 });
+}
+await puzzle.close();
 const clickEngine = createCaptcha({ mode: 'click' });
 const clickPow = await clickEngine.createPow(context);
 if (clickPow.mode === 'click') {

@@ -1,6 +1,6 @@
 # nCaptcha
 
-**nCaptcha** 是一个可自托管、零运行时依赖的人机验证码系统。支持[单击验证](#单击验证)和图片回正，两种模式都使用自适应 SHA-256 工作量证明（PoW）与行为分析。可运行在 Node.js (≥22.5) 和 Cloudflare Workers（SQLite Durable Objects）上。
+**nCaptcha** 是一个可自托管、零运行时依赖的人机验证码系统。支持[滑块拼图](#滑块拼图)、[单击验证](#单击验证)和图片回正，三种模式都使用自适应 SHA-256 工作量证明（PoW）与行为分析。可运行在 Node.js (≥22.5) 和 Cloudflare Workers（SQLite Durable Objects）上。
 
 ---
 
@@ -17,7 +17,19 @@
 
 ## 🚀 快速开始
 
-生产部署请先完成[生产加固与会话绑定](#生产加固与会话绑定)。两种模式都建议启用后端意图凭据，图片模式还需准备独立私有题库。
+生产部署请先完成[生产加固与会话绑定](#生产加固与会话绑定)。所有模式都建议启用后端意图凭据，图片回正和拼图还需准备独立私有题库。
+
+### 本地预览
+
+在源码目录安装依赖后运行 `npm run preview`，打开[验证码预览](http://127.0.0.1:18880/preview)。滑块拼图、图片回正和单击验证都可以用内置验证按钮或[提交时验证](http://127.0.0.1:18880/preview?trigger=submit)。每种验证类型都由独立的本地实例发题并核验令牌。切换选项会重置组件，通过后可点“再玩一次”。预览使用低难度 PoW 和宽松限流，仅供本地试用。
+
+### 滑块拼图
+
+启动预览后，也可[直接打开拼图](http://127.0.0.1:18880/test/puzzle)。拖动圆形滑块或图中的拼图块，对准缺口后松手。也可以用 Tab 聚焦图片或滑块，方向键微调，PageUp / PageDown 快移，Enter 提交。默认连续拼对两张后通过。点“换一张”会从第一题重新开始。
+
+服务端使用 `createCaptcha({ mode: 'puzzle' })`，独立服务设置 `CAPTCHA_MODE=puzzle`，Workers 在 `wrangler.jsonc` 的 `vars` 中设置 `"CAPTCHA_MODE": "puzzle"`。同步更新浏览器资源，原有 `Captcha.render()` 和令牌核验代码无需修改。默认模式仍为图片回正。
+
+自定义客户端收到 `challenge.mode === 'puzzle'` 时，用 `image` 绘制 256 × 160 的背景，把 48 × 48 的透明 PNG `piece` 放在左边缘，纵坐标为 `pieceY`。缩放时保持两张图的比例一致。向 `/challenge` 提交 `id`、`position` 和本轮交互记录。位置是拼图块画布左边缘在原图上的横坐标，取 0–208 的整数。键盘记录使用 `startPosition` 和 `events`。服务端独立校验位置和行为，后续题与令牌沿用图片回正的响应格式。
 
 ### 单击验证
 
@@ -160,6 +172,36 @@ npm run workers:deploy
 > **常用方法**包括 `verify()`（启动图片验证或等待已开始的单击验证）、`getToken()`（获取有效令牌）、`reset()`（重置）、`destroy()`（销毁）。
 > **样式定制**：可在容器上覆盖 CSS 变量，如 `--captcha-accent`、`--captcha-button-radius`、`--captcha-dialog-radius` 等。
 
+#### 提交时验证
+
+给 `trigger` 传入按钮元素或选择器，组件就会隐藏内置验证按钮。点击指定按钮后先出现加载动画，图片解码完成后原地展开为验证界面。单击模式直接核验这次操作，仍需真实点按或聚焦按钮后按回车或空格。用户可按 Esc 取消。
+
+```html
+<form id="order">
+  <input name="item" required>
+  <button id="send" type="submit">提交</button>
+  <div id="captcha"></div>
+</form>
+<script src="/captcha/assets/captcha.js"></script>
+<script>
+  const form = document.querySelector('#order');
+  const captcha = Captcha.render('#captcha', {
+    trigger: '#send', form, action: 'order',
+    async onSuccess(token) {
+      const data = new FormData(form);
+      data.set('captcha_token', token);
+      try {
+        await fetch('/api/order', { method: 'POST', body: data });
+      } finally {
+        captcha.reset();
+      }
+    }
+  });
+</script>
+```
+
+支持 `button` 和 `input` 的 `button`、`submit` 类型。组件拦截指定按钮的默认点击动作，提交按钮会先按表单设置执行原生校验。请在 `onSuccess` 中发送业务请求，避免同时绑定直接提交的点击处理器。业务后端仍须核验并消费令牌。组件销毁时会解绑触发按钮。
+
 ---
 
 ### 2. 业务后端接入（核验并消费 Token）
@@ -231,7 +273,7 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 | :--- | :--- | :--- |
 | `POST /captcha/v1/pow` | 公开 | 携带 `action`、`hints` 获取自适应 PoW；兼容原有 `GET /pow?action=...` |
 | `POST /captcha/v1/verify` | 公开 | 提交 PoW 和行为数据，图片模式返回挑战，单击模式通过后直接返回令牌 |
-| `POST /captcha/v1/challenge` | 公开 | 提交回正角度与交互轨迹，通过后返回下一题或令牌 |
+| `POST /captcha/v1/challenge` | 公开 | 提交回正角度 `angle` 或拼图位置 `position` 及交互轨迹，通过后返回下一题或令牌 |
 | `POST /captcha/v1/cancel` | 公开 | 取消并释放题目 |
 | `POST /captcha/v1/compat` | 当前轮次票据 | 自动化兼容诱饵：标记所属轮次并返回 `BOT_DETECTED`，不提供绕过验证的能力 |
 | `POST /captcha/v1/siteverify` | **Bearer 密钥** | **后端核验并消费 Token** |
@@ -243,9 +285,10 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 
 | 参数 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `mode` | `CAPTCHA_MODE` | `'strict'` | `click` 单击验证，`strict` 和 `normal` 图片验证 |
+| `mode` | `CAPTCHA_MODE` | `'strict'` | `click` 单击验证，`puzzle` 滑块拼图，`strict` 和 `normal` 图片回正 |
 | `powBits` | `CAPTCHA_POW_BITS` | `20` | PoW 基础难度 (0~28)，频繁失败动态累加 |
 | `tolerance` | `CAPTCHA_TOLERANCE` | `10` | 回正角度容差 (±10°) |
+| `puzzleTolerance` | `CAPTCHA_PUZZLE_TOLERANCE` | `4` | 拼图横向容差，按原图像素计算，可设为 1–10 |
 | `minSolveMs` | `CAPTCHA_MIN_SOLVE_MS` | `1000` | 最短等待时间 (ms)，单击模式从 PoW 签发时起算，图片模式从每次出图起算 |
 | `tokenTtlMs` | `CAPTCHA_TOKEN_TTL_MS` | `300000` | 令牌有效期 (5 分钟) |
 | `rateLimit` | `CAPTCHA_RATE_LIMIT` | `60` / 10m | 单 IP 请求频次上限 |
@@ -260,7 +303,7 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 
 ### 生产加固与会话绑定
 
-默认连续回正两张图片后才签发令牌。每张独立随机旋转，一组题共用第一张题的截止时间。默认每题允许提交一次，失败后组件重新计算 PoW 并从第一题开始。每组新题扣一次发题预算，通过后续题目的过程仍受请求限流和同时占用题目数限制。发题预算共用 `rateWindowMs`，结束或取消均不退还。Node 多副本必须共享原子存储和 namespace。Workers 的会话预算在同一真实 IP 所属 Durable Object 内执行，跨 IP 的账号或会话总限额由业务后端统一控制。
+图片回正和拼图默认连续通过两题后才签发令牌。每题独立随机生成旋转角度或拼图缺口，一组题共用第一题的截止时间。默认每题允许提交一次，失败后组件重新计算 PoW 并从第一题开始。每组新题扣一次发题预算，通过后续题目的过程仍受请求限流和同时占用题目数限制。发题预算共用 `rateWindowMs`，结束或取消均不退还。Node 多副本必须共享原子存储和 namespace。Workers 的会话预算在同一真实 IP 所属 Durable Object 内执行，跨 IP 的账号或会话总限额由业务后端统一控制。
 
 升级时同步更新服务端和浏览器组件。自定义客户端应处理 `POST /challenge` 或 `solveChallenge()` 返回的 `{ challenge }`，继续展示下一张图片，收到 `{ token, ... }` 后再提交业务操作。启用两题时，升级前已签发且尚未消费的单题令牌会失效。
 

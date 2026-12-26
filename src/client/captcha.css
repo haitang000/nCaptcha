@@ -40,6 +40,19 @@ button:focus-visible, .stage:focus-visible, input:focus-visible { outline: 2px s
 dialog { color: var(--_captcha-fg); background: var(--_captcha-bg); border: 1px solid var(--_captcha-border); border-radius: var(--_captcha-dialog-radius); box-shadow: 0 24px 80px #0004; }
 dialog.puzzle { position: fixed; width: min(400px, calc(100vw - 32px)); height: 445px; max-height: calc(100dvh - 32px); margin: auto; padding: 36px clamp(24px, 13vw, 52px) 16px; border: 0; text-align: center; overflow: auto; scrollbar-width: none; transform-origin: center; }
 dialog.puzzle::-webkit-scrollbar { display: none; }
+dialog.preparing { width: min(96px, calc(100vw - 32px)); height: 96px; padding: 0; color: #000; }
+@media (prefers-color-scheme: dark) { dialog.preparing { color: #fff; } }
+.preparing .dots { height: 100%; place-content: center; grid-template-columns: repeat(3, 7px); gap: 5px; }
+/* 短暂加载时也从第一帧就呈现错开的明暗变化。 */
+.preparing .dots i { width: 7px; height: 7px; background: currentColor; animation-duration: 900ms; animation-delay: -450ms; }
+.preparing .dots i:is(:nth-child(2), :nth-child(4)) { animation-delay: -350ms; }
+.preparing .dots i:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: -250ms; }
+.preparing .dots i:is(:nth-child(6), :nth-child(8)) { animation-delay: -150ms; }
+.preparing .dots i:nth-child(9) { animation-delay: -50ms; }
+dialog.preparing:is(.passed, .failed)[open] { display: grid; place-items: center; }
+.preparing svg { width: 46px; height: 46px; fill: none; stroke: var(--_captcha-success); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.preparing.failed svg { stroke: var(--_captcha-danger); }
+.preparing :is(polyline, path) { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 320ms cubic-bezier(.33,1,.68,1) forwards; }
 dialog.puzzle[open] { animation: puzzle-enter 240ms cubic-bezier(.23, 1, .32, 1) backwards; }
 dialog::backdrop { background: #0006; backdrop-filter: blur(3px); }
 dialog.puzzle[open]::backdrop { animation: backdrop-enter 180ms cubic-bezier(.23, 1, .32, 1) backwards; }
@@ -60,8 +73,9 @@ dialog.puzzle[open].is-closing::backdrop { animation: backdrop-exit 160ms cubic-
 .stage-result { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: #0008; opacity: 0; pointer-events: none; transition: opacity 140ms cubic-bezier(.23, 1, .32, 1); }
 .stage-result svg { width: 72px; height: 72px; fill: none; stroke: white; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .stage-result path { display: none; stroke-dasharray: 1; stroke-dashoffset: 0; }
-.stage[data-phase=success] .stage-result, .stage[data-phase=failure] .stage-result, .stage-outgoing .stage-result { opacity: 1; }
-.stage-outgoing .stage-cross { display: block; }
+.stage[data-phase=success] .stage-result, .stage[data-phase=failure] .stage-result, .stage-outgoing:is([data-phase=success], [data-phase=failure]) .stage-result { opacity: 1; }
+.stage-outgoing[data-phase=success] .stage-check { display: block; }
+.stage-outgoing[data-phase=failure] .stage-cross { display: block; }
 .stage[data-phase=success] .stage-check, .stage[data-phase=failure] .stage-cross { display: block; animation: stage-mark 280ms cubic-bezier(.33, 1, .68, 1) 60ms both; }
 .range { --grip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24' viewBox='0 0 16 24'%3E%3Cg fill='%23d5d5d5'%3E%3Ccircle cx='4' cy='4' r='2.7'/%3E%3Ccircle cx='12' cy='4' r='2.7'/%3E%3Ccircle cx='4' cy='12' r='2.7'/%3E%3Ccircle cx='12' cy='12' r='2.7'/%3E%3Ccircle cx='4' cy='20' r='2.7'/%3E%3Ccircle cx='12' cy='20' r='2.7'/%3E%3C/g%3E%3C/svg%3E"); display: block; appearance: none; -webkit-appearance: none; width: 100%; height: 64px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--captcha-track, #eee); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--_captcha-fg) 8%, transparent), inset 0 1px 4px #00000008; cursor: grab; touch-action: none; }
 .range:active { cursor: grabbing; }
@@ -78,6 +92,25 @@ dialog.puzzle[open].is-closing::backdrop { animation: backdrop-exit 160ms cubic-
 .sr-only, .puzzle-cancel:not(:focus-visible) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .puzzle-cancel:focus-visible { position: absolute; top: 10px; right: 12px; min-height: 32px; padding: 3px 10px; border-radius: 8px; }
 @media (prefers-color-scheme: dark) { .range { background: var(--captcha-track, #2b2b30); } }
+
+dialog.sliding { height: fit-content; padding-inline: clamp(16px, 5vw, 24px); }
+.sliding :is(.stage, .stage-outgoing) { width: 100%; aspect-ratio: 8 / 5; border: 0; border-radius: 12px; background: var(--_captcha-border); }
+.sliding .board { position: absolute; inset: 0; }
+.sliding .piece { position: absolute; left: 0; height: auto; filter: drop-shadow(0 2px 3px #07132d99); }
+.sliding .dragging .piece { filter: drop-shadow(0 3px 5px #07132db3); }
+.sliding .stage-spinner { width: 36px; height: 36px; margin: auto; border-color: #fff5; border-top-color: white; border-right-color: white; box-shadow: 0 0 0 8px #12203940; }
+.sliding .range { direction: ltr; }
+.slide-footer { position: relative; }
+.sliding button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 8px; color: var(--_captcha-muted); font-size: 13px; border: none; border-radius: 8px; background: transparent; transition: background 140ms, transform 120ms; }
+.sliding button:active { transform: scale(.96); }
+.sliding button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sliding .refresh { position: absolute; right: -8px; bottom: -9px; }
+@media (max-width: 319px) { .sliding .refresh span { display: none; } }
+.sliding .slide-close { position: absolute; top: 12px; right: 12px; width: 38px; }
+.sliding .slide-close svg { width: 22px; height: 22px; }
+@media (hover: hover) and (pointer: fine) {
+  .sliding button:enabled:hover { background: color-mix(in srgb, var(--_captcha-fg) 6%, transparent); color: var(--_captcha-fg); }
+}
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @keyframes puzzle-enter { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }

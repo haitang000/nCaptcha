@@ -3,6 +3,7 @@ import { reputationOptionsFromEnv } from '../src/ip-reputation.js';
 export function workerConfig(env) {
   const options = reputationOptionsFromEnv(env);
   const names = {
+    puzzleTolerance: 'CAPTCHA_PUZZLE_TOLERANCE',
     powBits: 'CAPTCHA_POW_BITS', tolerance: 'CAPTCHA_TOLERANCE', minSolveMs: 'CAPTCHA_MIN_SOLVE_MS', minTokenAgeMs: 'CAPTCHA_MIN_TOKEN_AGE_MS',
     tokenTtlMs: 'CAPTCHA_TOKEN_TTL_MS', challengeTtlMs: 'CAPTCHA_CHALLENGE_TTL_MS', powTtlMs: 'CAPTCHA_POW_TTL_MS', maxChallengesPerIp: 'CAPTCHA_MAX_CHALLENGES_PER_IP',
     challengeRounds: 'CAPTCHA_CHALLENGE_ROUNDS', challengeTries: 'CAPTCHA_CHALLENGE_TRIES', rateLimit: 'CAPTCHA_RATE_LIMIT', rateWindowMs: 'CAPTCHA_RATE_WINDOW_MS',

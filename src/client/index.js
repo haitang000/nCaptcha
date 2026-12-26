@@ -1,11 +1,13 @@
 import { createTracking, createChallengeTracking, createClickTracking } from './tracking.js';
-import { isRotationKey, keyboardAngle } from './keyboard.js';
+import { isSliderKey, keyboardValue } from './keyboard.js';
+import { createChallengeView, validChallenge } from './challenge-view.js';
+import { showLoading, expandChallenge, shakeDialog } from './launch.js';
 import { solvePow, delay, abortError } from './pow.js';
 import { createAgentTrap } from './agent-trap.js';
-import logo from './logo.svg';
 
 const defaultAssets = new URL('./', import.meta.url).href;
 const checkmark = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 12 9 17 20 6"/></svg>';
+const cross = '<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="48" d="M5 5L19 19M19 5L5 19"/></svg>';
 export class CaptchaClientError extends Error {
   constructor(message, code = 'CLIENT_ERROR', details = {}) { super(message); this.name = 'CaptchaClientError'; this.code = code; Object.assign(this, details); }
 }
@@ -22,13 +24,18 @@ export function render(container, options = {}) {
   if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > 2147483647) throw new TypeError('requestTimeoutMs 必须为 1–2147483647 的整数');
   const form = typeof options.form === 'string' ? document.querySelector(options.form) : options.form;
   if (form && !(form instanceof HTMLFormElement)) throw new TypeError('form 必须为表单元素或选择器');
+  const trigger = typeof options.trigger === 'string' ? document.querySelector(options.trigger) : options.trigger;
+  if (options.trigger !== undefined && (!(trigger instanceof HTMLButtonElement || trigger instanceof HTMLInputElement)
+    || !['button', 'submit'].includes(trigger.type))) throw new TypeError('trigger 必须指向普通按钮或提交按钮');
+  const originalBusy = trigger?.getAttribute('aria-busy');
   const host = document.createElement('span');
   host.className = 'captcha-host';
   const root = host.attachShadow({ mode: 'open' });
-  root.innerHTML = '<button type="button" class="widget" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="label" aria-live="polite">我不是机器人</span></button><span class="feedback" role="status"></span>';
+  const widget = '<button type="button" class="widget" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="label" aria-live="polite">我不是机器人</span></button>';
+  root.innerHTML = (trigger ? '' : widget) + '<span class="feedback" role="status"></span>';
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('captcha.css', assets).href; root.prepend(css);
   container.append(host);
-  const button = root.querySelector('button'), label = root.querySelector('.label'), mark = root.querySelector('.mark'), feedback = root.querySelector('.feedback');
+  const button = trigger ?? root.querySelector('button'), label = root.querySelector('.label'), mark = root.querySelector('.mark'), feedback = root.querySelector('.feedback');
   const tracking = createTracking(button, form);
   const lifetime = new AbortController();
   const clicks = createClickTracking(button, lifetime.signal);
@@ -42,8 +49,16 @@ export function render(container, options = {}) {
   }, { apiUrl, action, onActivate: activateAgent, getIntent: () => activeIntent });
   function state(value, text, error = '') {
     if (destroyed) return;
+    feedback.textContent = error;
+    if (trigger) {
+      if (value === 'loading') trigger.setAttribute('aria-busy', 'true');
+      else if (originalBusy == null) trigger.removeAttribute('aria-busy');
+      else trigger.setAttribute('aria-busy', originalBusy);
+      notify('onStateChange', value);
+      return;
+    }
     const from = button.getBoundingClientRect().width;
-    button.className = `widget ${value}`; label.textContent = text; feedback.textContent = error;
+    button.className = `widget ${value}`; label.textContent = text;
     button.setAttribute('aria-pressed', String(value === 'verified'));
     button.setAttribute('aria-busy', String(value === 'loading'));
     mark.innerHTML = value === 'verified' ? checkmark : value === 'loading' ? '<span class="dots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>' : '';
@@ -148,33 +163,26 @@ export function render(container, options = {}) {
     reportTask = job;
     void job.finally(() => { if (reportTask === job) reportTask = null; }).catch(() => {});
   }
-  function puzzle(challenge, signal) {
+  function puzzle(challenge, signal, loading) {
     return new Promise((resolve, reject) => {
-      const validChallenge = value => value && /^[a-f0-9]{32}$/.test(value.id) && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.image) && Number.isFinite(value.expiresInMs) && value.expiresInMs > 0;
+      const sliding = challenge?.mode === 'puzzle';
       const invalidChallenge = () => new CaptchaClientError('服务端返回了不正确的图片挑战');
-      if (!validChallenge(challenge)) { reject(invalidChallenge()); return; }
+      if (!validChallenge(challenge, sliding)) { reject(invalidChallenge()); return; }
       challengeId = challenge.id;
       agentSignal.update(challenge.agent);
-      const dlg = document.createElement('dialog'); dialog = dlg; dlg.className = 'puzzle';
-      const titleId = `captcha-title-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
-      dlg.setAttribute('aria-labelledby', titleId);
-      const helpId = `${titleId}-help`;
-      dlg.innerHTML = `<p class="puzzle-eyebrow" role="status">请进行安全验证</p><h3 id="${titleId}" tabindex="-1">拖动滑块, 使图片方向为<strong>正</strong></h3>
-        <div class="stage-viewport"><div class="stage" tabindex="0" role="slider" aria-label="旋转图片" aria-describedby="${helpId}" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" aria-valuetext="0 度">
-          <img alt="旋转验证图片" draggable="false"><span class="stage-spinner" aria-hidden="true"></span>
-          <span class="stage-result" aria-hidden="true"><svg viewBox="0 0 64 64"><path class="stage-check" pathLength="1" d="M16 33 28 45 49 21"/><path class="stage-cross" pathLength="1" d="m22 22 20 20 m0-20-20 20"/></svg></span>
-        </div></div><div class="error-text" role="alert"></div><input class="range" type="range" min="0" max="359" step="1" value="0" aria-label="旋转图片角度" aria-describedby="${helpId}"><img class="puzzle-logo" width="99" height="20" alt="NCaptcha" draggable="false"><p id="${helpId}" class="sr-only">拖动滑块，松开后验证。也可用方向键微调，按 Enter 确认；按 Escape 或点击弹窗外取消。</p><button type="button" class="puzzle-cancel" data-cancel aria-label="取消验证">取消</button>`;
-      dlg.querySelector('.puzzle-logo').src = logo;
-      root.append(dlg);
-      const viewport = dlg.querySelector('.stage-viewport'), stage = dlg.querySelector('.stage'), img = dlg.querySelector('img'), range = dlg.querySelector('.range'), eyebrow = dlg.querySelector('.puzzle-eyebrow'), errEl = dlg.querySelector('.error-text');
+      const dlg = loading ? loading.take() : document.createElement('dialog'); dialog = dlg;
+      const from = loading && motion() ? dlg.getBoundingClientRect() : null;
+      const view = createChallengeView(dlg, sliding);
+      const { stage, range, eyebrow, errEl, refresh, viewport } = view;
+      if (!dlg.open) root.append(dlg);
       const showProgress = () => {
         eyebrow.textContent = Number.isInteger(challenge.round) && Number.isInteger(challenge.rounds) && challenge.rounds > 1
           ? `安全验证 · 第 ${challenge.round} / ${challenge.rounds} 题` : '请进行安全验证';
       };
       showProgress();
-      img.src = challenge.image;
-      const challengeTracking = createChallengeTracking(dlg);
-      let deg = 0, drag = null, rangeDrag = null, settled = false, submitting = false, keyboardAdjusting = false, rangeCancelled = false;
+      view.setImage(challenge);
+      const challengeTracking = createChallengeTracking(dlg, sliding);
+      let drag = null, rangeDrag = null, settled = false, submitting = false, keyboardAdjusting = false, rangeCancelled = false;
       const events = new AbortController();
       const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: events.signal });
       const finish = (value, error) => {
@@ -182,6 +190,12 @@ export function render(container, options = {}) {
         clearTimeout(challengeTimer);
         if (challengeId === challenge.id) challengeId = null;
         if (!value) releaseChallenge(challenge.id);
+        if (value && loading) {
+          dialog = null; cancelPuzzle = null;
+          loading.reclaim();
+          resolve(value);
+          return;
+        }
         for (const animation of dlg.getAnimations?.({ subtree: true }) ?? []) animation.cancel();
         // 保持 dialog 在顶层，等卡片与遮罩退场后再真正关闭。
         const remove = () => {
@@ -201,13 +215,13 @@ export function render(container, options = {}) {
       let challengeTimer = setTimeout(expireChallenge, Math.max(1, challenge.expiresInMs));
       cancelPuzzle = error => finish(null, error);
       signal.addEventListener('abort', aborted, { once: true });
-      function paint(value) {
-        if (settled || submitting) return;
-        deg = ((value % 360) + 360) % 360; img.style.transform = `rotate(${deg}deg)`;
-        range.value = String(Math.round(deg) % 360);
-        range.setAttribute('aria-valuetext', `${Math.round(deg) % 360} 度`);
-        stage.setAttribute('aria-valuenow', String(Math.round(deg) % 360)); stage.setAttribute('aria-valuetext', `${Math.round(deg) % 360} 度`);
-        errEl.textContent = ''; dlg.classList.remove('has-error');
+      function lockControls() {
+        submitting = true;
+        // 焦点留在弹窗内，加载期间仍可用 Escape 取消。
+        if (root.activeElement === range || root.activeElement === refresh) dlg.querySelector('h3').focus({ preventScroll: true });
+        if (refresh) refresh.disabled = true;
+        range.disabled = true; errEl.textContent = '';
+        dlg.classList.remove('has-error'); dlg.setAttribute('aria-busy', 'true'); stage.setAttribute('aria-disabled', 'true');
       }
       async function nextRound() {
         eyebrow.textContent = '正在更换图片…'; dlg.setAttribute('aria-busy', 'true');
@@ -217,23 +231,27 @@ export function render(container, options = {}) {
         await replaceChallenge(await request('/verify', { pow }, events.signal));
       }
       async function replaceChallenge({ challenge: next, roundTripMs }) {
-        if (!validChallenge(next)) throw invalidChallenge();
+        if (!validChallenge(next, sliding)) throw invalidChallenge();
         if (settled) { releaseChallenge(next.id); return; }
         clearTimeout(challengeTimer);
         challenge = next; challengeId = next.id;
         agentSignal.update(next.agent);
         challengeTimer = setTimeout(expireChallenge, Math.max(1, next.expiresInMs - roundTripMs));
-        // 解码完成后再换图，避免新图片滑入时出现空白。
-        const preload = new Image(); preload.src = next.image;
-        await preload.decode();
+        // 解码下一题时同时展示本题结果，避免新图片滑入时出现空白。
+        const decoding = (sliding ? [next.image, next.piece] : [next.image]).map(src => {
+          const preload = new Image(); preload.src = src;
+          return preload.decode();
+        });
+        if (sliding && next.round > 1) {
+          stage.dataset.phase = 'success'; eyebrow.textContent = '拼图正确';
+          decoding.push(delay(motion() ? 380 : 200, events.signal));
+        }
+        await Promise.all(decoding);
         if (settled) return;
         const outgoing = stage.cloneNode(true);
         outgoing.className = 'stage-outgoing'; outgoing.removeAttribute('tabindex'); outgoing.removeAttribute('role'); outgoing.setAttribute('aria-hidden', 'true'); outgoing.inert = true;
         viewport.append(outgoing);
-        img.src = next.image; img.style.transform = 'rotate(0deg)'; deg = 0;
-        range.value = '0'; range.setAttribute('aria-valuetext', '0 度');
-        stage.setAttribute('aria-valuenow', '0'); stage.setAttribute('aria-valuetext', '0 度'); stage.dataset.phase = 'switching';
-        errEl.textContent = ''; dlg.classList.remove('has-error');
+        view.setImage(next); stage.dataset.phase = 'switching';
         const animations = [];
         try {
           if (motion() && stage.animate) {
@@ -250,20 +268,19 @@ export function render(container, options = {}) {
         challengeTracking.reset();
         submitting = false; keyboardAdjusting = false; rangeCancelled = false; rangeDrag = null;
         range.disabled = false; stage.removeAttribute('aria-disabled'); delete stage.dataset.phase;
+        if (refresh) refresh.disabled = false;
         dlg.removeAttribute('aria-busy'); showProgress();
         range.focus({ preventScroll: true });
       }
       async function submit() {
         if (submitting || settled || signal.aborted) return;
-        submitting = true;
-        // 禁用滑块前把焦点留在弹窗内，加载期间仍可用 Escape 取消。
-        if (root.activeElement === range) dlg.querySelector('h3').focus({ preventScroll: true });
-        range.disabled = true; errEl.textContent = '';
+        lockControls();
         const checkingSince = performance.now(), feedbackMs = motion() ? 560 : 300, exitMs = motion() ? 160 : 0;
-        dlg.classList.remove('has-error'); dlg.setAttribute('aria-busy', 'true'); stage.setAttribute('aria-disabled', 'true'); stage.dataset.phase = 'loading'; eyebrow.textContent = '正在验证…';
+        stage.dataset.phase = 'loading'; eyebrow.textContent = '正在验证…';
         let result = null, failure = null;
         const behavior = challengeTracking.snapshot();
-        const payload = { id: challenge.id, angle: Math.round(deg) % 360, ...behavior, hints: { ...tracking.getHints(), pointer: behavior.pointer } };
+        const answer = sliding ? { position: view.value } : { angle: Math.round(view.value) % 360 };
+        const payload = { id: challenge.id, ...answer, ...behavior, hints: { ...tracking.getHints(), pointer: behavior.pointer } };
         try {
           for (let attempt = 0; attempt < 2; attempt++) {
             try {
@@ -292,29 +309,39 @@ export function render(container, options = {}) {
           if (result && result.tokenExpiresAt <= performance.now() + feedbackMs + exitMs) {
             result = null; failure = new CaptchaClientError('令牌已过期，请重新验证', 'TOKEN_EXPIRED');
           }
+          if (loading && result && !failure) { finish(result); return; }
           stage.dataset.phase = failure ? 'failure' : 'success';
           dlg.removeAttribute('aria-busy'); eyebrow.textContent = failure ? '验证失败' : '验证通过';
-          if (failure) { errEl.textContent = failure.message; dlg.classList.add('has-error'); }
+          if (failure) {
+            errEl.textContent = sliding && failure.code === 'CHALLENGE_EXHAUSTED' ? '未通过，请再试一次' : failure.message;
+            dlg.classList.add('has-error');
+            void shakeDialog(dlg);
+          }
           const drawing = dlg.querySelector(failure ? '.stage-cross' : '.stage-check').getAnimations?.() ?? [];
           await Promise.allSettled(drawing.map(animation => animation.finished));
           if (settled) return;
           await delay(drawing.length ? 180 : motion() ? feedbackMs : 300, events.signal);
           if (settled) return;
-          if (failure && ['ANGLE_INCORRECT', 'BEHAVIOR_REJECTED', 'CHALLENGE_EXHAUSTED', 'CHALLENGE_EXPIRED'].includes(failure.code)) await nextRound();
+          if (failure && ['POSITION_INCORRECT', 'ANGLE_INCORRECT', 'BEHAVIOR_REJECTED', 'CHALLENGE_EXHAUSTED', 'CHALLENGE_EXPIRED'].includes(failure.code)) await nextRound();
           else finish(result, failure);
         } catch (error) {
           if (!settled) finish(null, error);
         }
       }
-      const angleOf = e => { const r = stage.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
+      if (refresh) listen(refresh, 'click', () => {
+        if (submitting || settled || drag || rangeDrag) return;
+        lockControls();
+        void nextRound().catch(error => finish(null, error));
+      });
       listen(range, 'input', () => {
-        if (rangeDrag && Number(range.value) !== rangeDrag.startAngle) rangeDrag.changed = true;
-        paint(Number(range.value));
+        if (submitting || settled) return;
+        if (rangeDrag && Number(range.value) !== rangeDrag.start) rangeDrag.changed = true;
+        view.paint(Number(range.value));
       });
       listen(range, 'pointerdown', e => {
-        if (e.button !== 0 || submitting || settled || rangeDrag) return;
+        if (e.button !== 0 || submitting || settled || rangeDrag || drag) { e.preventDefault(); return; }
         keyboardAdjusting = false; rangeCancelled = false;
-        rangeDrag = { pointer: e.pointerId, startAngle: Number(range.value), changed: false };
+        rangeDrag = { pointer: e.pointerId, start: Number(range.value), changed: false };
         range.setPointerCapture(e.pointerId);
       });
       listen(range, 'pointerup', e => {
@@ -329,24 +356,41 @@ export function render(container, options = {}) {
       // change 表示控件提交了值，不保证指针已经松开；拖动只由对应的 pointerup 提交。
       listen(range, 'change', () => { if (!rangeDrag && !keyboardAdjusting && !rangeCancelled) void submit(); });
       function keydown(e, control) {
-        if (!isRotationKey(e.key) || submitting || settled) return;
+        if (!isSliderKey(e.key) || submitting || settled) return;
+        if (drag || rangeDrag) { e.preventDefault(); return; }
         e.preventDefault(); keyboardAdjusting = true;
-        challengeTracking.recordKey(e.key, control, deg);
+        challengeTracking.recordKey(e.key, control, view.value);
         if (e.key === 'Enter') void submit();
-        else paint(keyboardAngle(Math.round(deg), e.key, control));
+        else view.paint(keyboardValue(Math.round(view.value), e.key, control, sliding));
       }
       listen(range, 'keydown', e => keydown(e, 'range'));
       listen(stage, 'keydown', e => keydown(e, 'stage'));
-      listen(stage, 'pointerdown', e => { if (e.button !== 0 || submitting) return; drag = { offset: angleOf(e) - deg, pointer: e.pointerId, moved: false }; stage.setPointerCapture(e.pointerId); stage.classList.add('dragging'); e.preventDefault(); });
-      listen(stage, 'pointermove', e => { if (drag && e.pointerId === drag.pointer) { drag.moved = true; paint(angleOf(e) - drag.offset); } });
-      listen(stage, 'pointerup', e => { if (!drag || e.pointerId !== drag.pointer) return; const moved = drag.moved; drag = null; stage.classList.remove('dragging'); if (moved) void submit(); });
-      for (const event of ['pointercancel', 'lostpointercapture']) listen(stage, event, () => { drag = null; stage.classList.remove('dragging'); });
+      listen(stage, 'pointerdown', e => {
+        if (e.button !== 0 || submitting || drag || rangeDrag) return;
+        drag = { offset: view.pointerValue(e) - view.value, pointer: e.pointerId, moved: false };
+        stage.setPointerCapture(e.pointerId); stage.classList.add('dragging'); e.preventDefault();
+      });
+      listen(stage, 'pointermove', e => {
+        if (!drag || e.pointerId !== drag.pointer) return;
+        const previous = view.value;
+        view.paint(view.pointerValue(e) - drag.offset);
+        if (view.value !== previous) drag.moved = true;
+      });
+      for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(stage, event, e => {
+        if (!drag || e.pointerId !== drag.pointer) return;
+        const moved = drag.moved; drag = null; stage.classList.remove('dragging');
+        if (event === 'pointerup' && moved) void submit();
+      });
       listen(dlg.querySelector('[data-cancel]'), 'click', () => finish(null));
       listen(dlg, 'keydown', e => { if (e.key === 'Escape') { e.preventDefault(); finish(null); } });
       listen(dlg, 'cancel', e => { e.preventDefault(); finish(null); });
       listen(dlg, 'close', () => finish(null));
       listen(dlg, 'click', e => { if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) finish(null); } });
-      try { dlg.showModal(); dlg.querySelector('h3').focus({ preventScroll: true }); } catch (err) { finish(null, err); }
+      try {
+        if (!dlg.open) dlg.showModal();
+        if (from) expandChallenge(dlg, from);
+        dlg.querySelector('h3').focus({ preventScroll: true });
+      } catch (err) { finish(null, err); }
     });
   }
   function reset() {
@@ -366,11 +410,15 @@ export function render(container, options = {}) {
     if (task) return task;
     const signal = controller.signal;
     const job = (async () => {
+      let loading, cancelled = false, click = false;
       state('loading', '正在验证');
       try {
+        if (signal.aborted) throw abortError();
+        if (trigger) loading = showLoading(root, signal, () => { cancelled = true; reset(); }, motion());
         const pow = await prepareProof(signal);
         if (signal.aborted) throw abortError();
-        const { click, readyAt } = prepared;
+        const { readyAt } = prepared;
+        click = prepared.click;
         if (click && !activation && !agentSignal()) throw new CaptchaClientError('请点击验证按钮，或聚焦后按回车或空格', 'CLICK_REQUIRED');
         prepared = null;
         if (readyAt > performance.now()) await delay(readyAt - performance.now() + 5, signal);
@@ -378,33 +426,74 @@ export function render(container, options = {}) {
         let result = await request('/verify', { pow, ...behavior }, signal);
         if (signal.aborted) throw abortError();
         if (click && result.challenge) throw new CaptchaClientError('单击验证响应无效');
-        result = result.challenge ? await puzzle(result.challenge, signal) : prepareToken(result);
+        if (result.challenge) {
+          const { challenge } = result;
+          if (loading) {
+            const sliding = challenge.mode === 'puzzle';
+            if (!validChallenge(challenge, sliding)) throw new CaptchaClientError('服务端返回了不正确的图片挑战');
+            // 加载卡片尚未交给挑战弹窗时，取消或解码失败也要释放题目。
+            const release = () => releaseChallenge(challenge.id);
+            signal.addEventListener('abort', release, { once: true });
+            try {
+              const started = performance.now();
+              await loading.ready(sliding ? [challenge.image, challenge.piece] : [challenge.image]);
+              challenge.expiresInMs -= performance.now() - started;
+              if (challenge.expiresInMs <= 0) throw new CaptchaClientError('图片挑战已过期，请重新验证', 'CHALLENGE_EXPIRED');
+            } catch (error) {
+              if (!signal.aborted) release();
+              throw error;
+            } finally { signal.removeEventListener('abort', release); }
+          }
+          result = await puzzle(challenge, signal, loading);
+        } else {
+          result = prepareToken(result);
+          if (loading) {
+            await loading.ready();
+            loading.reclaim();
+          }
+        }
         if (signal.aborted) throw abortError();
         if (!result) { state('idle', '我不是机器人'); return null; }
         const until = result.tokenExpiresAt;
         await delay(Math.max(0, result.tokenUsableAt - performance.now()), signal);
+        if (loading && !agentSignal() && until > performance.now() + (motion() ? 1100 : 320)) {
+          await loading.showResult(true, checkmark);
+        }
         if (agentSignal()) throw new CaptchaClientError('已检测到自动化代理，验证被拒绝', 'BOT_DETECTED');
         if (until <= performance.now()) throw new CaptchaClientError('令牌已过期，请重新验证', 'TOKEN_EXPIRED');
         token = result.token; expiresAt = until;
+        loading?.close();
         expiryTimer = setTimeout(() => { reset(); notify('onExpire'); }, Math.max(1, until - performance.now()));
         state('verified', '验证通过'); notify('onSuccess', result.token); return result.token;
       } catch (error) {
+        if (loading && !signal.aborted && ['BEHAVIOR_REJECTED', 'BOT_DETECTED'].includes(error.code)) {
+          if (click) {
+            loading.reclaim();
+            await loading.showResult(false, cross);
+          } else await loading.shake();
+        }
+        if (cancelled) return null;
         if (!signal.aborted && ['INTENT_INVALID', 'INTENT_REQUIRED'].includes(error.code)) { activeIntent = undefined; prepared = null; }
         if (!signal.aborted) { state('error', '验证失败，点击重试', error.message); notify('onError', error); }
         throw error;
-      }
+      } finally { loading?.close(); }
     })();
     task = job;
     void job.finally(() => { if (task === job) task = null; }).catch(() => {});
     return job;
   }
   button.addEventListener('click', e => {
+    if (trigger) {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (trigger.type === 'submit' && trigger.form && !trigger.formNoValidate && !trigger.form.noValidate && !trigger.form.reportValidity()) return;
+    }
     const activation = clicks.take(e);
     if (activation) {
       activation.hints = { ...tracking.getHints(), pointer: activation.click.pointer };
       activation.formBehavior = tracking.getFormBehavior();
     }
-    if (motion() && !button.classList.contains('verified')) { const ripple = document.createElement('span'); ripple.className = 'ripple'; const r = button.getBoundingClientRect(); ripple.style.left = `${e.clientX ? e.clientX - r.left : r.width / 2}px`; ripple.style.top = `${e.clientY ? e.clientY - r.top : r.height / 2}px`; button.append(ripple); ripple.addEventListener('animationend', () => ripple.remove(), { once: true }); }
+    if (!trigger && motion() && !button.classList.contains('verified')) { const ripple = document.createElement('span'); ripple.className = 'ripple'; const r = button.getBoundingClientRect(); ripple.style.left = `${e.clientX ? e.clientX - r.left : r.width / 2}px`; ripple.style.top = `${e.clientY ? e.clientY - r.top : r.height / 2}px`; button.append(ripple); ripple.addEventListener('animationend', () => ripple.remove(), { once: true }); }
     void verify(activation).catch(() => {});
   }, { signal: lifetime.signal });
   if (options.prewarm !== false) void prepareProof().catch(() => {});

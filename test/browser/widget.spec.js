@@ -211,6 +211,11 @@ test('鼠标和触屏实际拖动滑块在松手时只提交一次', async ({ pa
     expect(requests.length).toBe(0); await page.mouse.up();
   }
   await expect.poll(() => page.locator('.stage').getAttribute('data-phase'), { intervals: [20] }).toBe('failure');
+  const feedback = await page.locator('dialog').evaluate(el => ({
+    reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    shaking: el.getAnimations().some(animation => animation.id === 'captcha-shake')
+  }));
+  expect(feedback.shaking).toBe(!feedback.reduced);
   await expect(page.getByRole('alert')).toHaveText('请继续调整图片方向');
   expect(requests.length).toBe(1); expect(requests[0].angle).toBe(359);
   await page.keyboard.press('Escape');

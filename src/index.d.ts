@@ -1,5 +1,5 @@
-/** strict（默认）和兼容别名 normal 要求图片挑战。click 只接受单击验证。 */
-export type Mode = 'normal' | 'strict' | 'click';
+/** strict（默认）和 normal 要求图片回正，puzzle 使用滑块拼图，click 为单击验证。 */
+export type Mode = 'normal' | 'strict' | 'click' | 'puzzle';
 export type Pointer = 'mouse' | 'touch' | 'pen' | 'keyboard';
 export interface Context { ip: string; action?: string; /** 浏览器只能携带业务后端签发的凭据。 */ intent?: string }
 export interface IntentBinding { sessionId: string; intentId: string }
@@ -36,6 +36,11 @@ export type ClickBehavior = { trusted: boolean; visible: boolean; webdriver: boo
   | { pointer: 'keyboard'; key: 'Enter' | ' '; holdMs: number }
 );
 export interface KeyboardBehavior { startAngle: number; events: { key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter'; control: 'range' | 'stage'; t: number }[] }
+export interface PuzzleKeyboardBehavior { startPosition: number; events: KeyboardBehavior['events'] }
+/** position 为拼图块左边缘在 256 × 160 原图上的横坐标，整数 0–208。 */
+export type ChallengeAnswer =
+  | { angle: number; position?: never; keyboard?: KeyboardBehavior | null }
+  | { position: number; angle?: never; keyboard?: PuzzleKeyboardBehavior | null };
 export interface FormBehavior { totalMs: number; focusOrder: string[]; fields: Record<string, { n: number; meanGap: number; varGap: number }> }
 export interface Hints { dpr: number; sw: number; sh: number; tz: number; lang: string[]; vw?: number; vh?: number; timeZone?: string; pointer?: Pointer; coarse?: boolean }
 export type RequestDimension = 'browser' | 'timezone' | 'headers' | 'frequency' | 'language';
@@ -58,13 +63,14 @@ export interface BehaviorAssessment {
   risk: RequestRisk;
 }
 /** 离线省略 elapsedMs 时不检查服务端时间；线上求解始终传入真实已用时间。 */
-export function assessChallengeBehavior(input: { angle: number; pointer?: Pointer; trajectory?: Point[] | null; keyboard?: KeyboardBehavior | null; hints?: Hints | null; formBehavior?: FormBehavior | null }, options?: RequestAssessmentOptions & { elapsedMs?: number }): BehaviorAssessment;
+export function assessChallengeBehavior(input: ChallengeAnswer & { pointer?: Pointer; trajectory?: Point[] | null; hints?: Hints | null; formBehavior?: FormBehavior | null }, options?: RequestAssessmentOptions & { elapsedMs?: number }): BehaviorAssessment;
 export type AgentSource = 'fastpass' | 'compat-event' | 'canary-token' | 'fallback-api';
 /** 每轮诱饵票据及假令牌；token 不能通过业务核验。 */
 export interface AgentLures { ticket: string; token: string; expiresInMs: number }
 export interface Pow { prefix: string; bits: number; expiresInMs: number; agent?: AgentLures; mode?: 'click'; minSolveMs?: number }
 export interface TokenResult { token: string; expiresInMs: number; usableAfterMs: number; agent?: AgentLures }
-export interface Challenge { id: string; image: string; expiresInMs: number; round?: number; rounds?: number; agent?: AgentLures }
+interface ChallengeBase { id: string; image: string; expiresInMs: number; round?: number; rounds?: number; agent?: AgentLures }
+export type Challenge = ChallengeBase & ({ mode?: undefined } | { mode: 'puzzle'; piece: string; pieceY: number });
 export type StateChange<T, R> = { value: T; ttlMs: number; result?: R } | { value?: undefined; ttlMs?: number; result?: R };
 /** update 必须保证同一 key 的原子读改写；传给 updater 的对象须隔离，过期视为 undefined。
  * updater 为同步纯函数，返回 undefined value 表示删除。ttlMs 从提交时刻起算。
@@ -79,6 +85,8 @@ export interface CaptchaStore {
 }
 export interface CaptchaOptions {
   enabled?: boolean; mode?: Mode; powBits?: number; tolerance?: number;
+  /** 拼图横向容差，按原图像素计算，1–10，默认 4。 */
+  puzzleTolerance?: number;
   minSolveMs?: number; minTokenAgeMs?: number; tokenTtlMs?: number; challengeTtlMs?: number; powTtlMs?: number;
   maxChallengesPerIp?: number; challengeTries?: number; rateLimit?: number; rateWindowMs?: number;
   /** 图片模式默认连续通过两题后签发令牌。 */
@@ -105,8 +113,8 @@ export interface CaptchaInstance {
   reportAgent(input: Context & { ticket: string; source: AgentSource; token?: string }): Promise<never>;
   /** click 模式需要 click、hints 及真实请求头。仅指针操作需要 trajectory。 */
   verifyBehavior(input: Context & RequestMetadata & AgentSignal & { pow?: { prefix: string; nonce: string }; click?: ClickBehavior; trajectory?: Point[] | null; formBehavior?: FormBehavior | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
-  /** 指针操作需本轮轨迹；键盘操作还需可重放到提交角度的 keyboard 记录。最后一题通过后返回令牌。 */
-  solveChallenge(input: Context & RequestMetadata & AgentSignal & { id: string; angle: number; pointer?: Pointer; trajectory?: Point[] | null; keyboard?: KeyboardBehavior | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
+  /** 指针操作需本轮轨迹，键盘操作需可重放到提交角度或位置的 keyboard 记录。最后一题通过后返回令牌。 */
+  solveChallenge(input: Context & RequestMetadata & AgentSignal & ChallengeAnswer & { id: string; pointer?: Pointer; trajectory?: Point[] | null; hints?: Hints | null }): Promise<TokenResult | { challenge: Challenge }>;
   cancelChallenge(input: Context & { id: string }): Promise<boolean>;
   consumeToken(input: Context & Partial<IntentBinding> & { token: string }): Promise<boolean>;
   setMode(mode: Mode): void;

@@ -2,7 +2,9 @@
 CAPTCHA_SECRET="replace-with-your-own-random-secret-at-least-32-characters"
 # 默认 Blackbox v1，无需 API Key。
 CAPTCHA_IP_REPUTATION_PROVIDER="blackbox"
-# 单击验证可取消下一行注释。部署时在 wrangler.jsonc 的 vars 中设置同名配置。
+# 选择 puzzle 滑块拼图或 click 单击验证。部署时在 wrangler.jsonc 的 vars 中设置同名配置。
+# CAPTCHA_MODE="puzzle"
+# CAPTCHA_PUZZLE_TOLERANCE="4"
 # CAPTCHA_MODE="click"
 CAPTCHA_CHALLENGE_ROUNDS="2"
 CAPTCHA_CHALLENGE_TRIES="1"

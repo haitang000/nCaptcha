@@ -14,5 +14,6 @@ await engine.createPow({ ip: '192.0.2.1', intent: intent.intent });
 const hardenedEnv: WorkerEnv = { ...env, CAPTCHA_REQUIRE_INTENT: 'true', CAPTCHA_REQUIRE_PRIVATE_IMAGES: 'true', CAPTCHA_MIN_PRIVATE_IMAGES: '32', CAPTCHA_CHALLENGE_RATE_LIMIT: '10', CAPTCHA_SESSION_CHALLENGE_RATE_LIMIT: '5', CAPTCHA_INTENT_TTL_MS: '600000' };
 await worker.fetch(request, hardenedEnv);
 await worker.fetch(request, { ...env, CAPTCHA_MODE: 'click' });
+await worker.fetch(request, { ...env, CAPTCHA_MODE: 'puzzle', CAPTCHA_PUZZLE_TOLERANCE: '4' });
 const objectType: typeof CaptchaDurableObject = CaptchaDurableObject;
 console.log(response.status, objectType);

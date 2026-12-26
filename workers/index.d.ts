@@ -9,10 +9,10 @@ export interface WorkerEnv {
   CAPTCHA_IPQS_TIMEOUT_MS?: string; CAPTCHA_IPQS_CACHE_TTL_MS?: string;
   CAPTCHA_IPQS_STRICTNESS?: string; CAPTCHA_IPQS_BLOCK_SCORE?: string;
   CAPTCHA_ALLOWED_ORIGINS?: string;
-  CAPTCHA_MODE?: 'normal' | 'strict' | 'click';
+  CAPTCHA_MODE?: 'normal' | 'strict' | 'click' | 'puzzle';
   CAPTCHA_ENABLED?: 'true' | 'false';
   CAPTCHA_BASE_PATH?: string; CAPTCHA_ASSET_PATH?: string;
-  CAPTCHA_POW_BITS?: string; CAPTCHA_TOLERANCE?: string;
+  CAPTCHA_POW_BITS?: string; CAPTCHA_TOLERANCE?: string; CAPTCHA_PUZZLE_TOLERANCE?: string;
   CAPTCHA_MIN_SOLVE_MS?: string; CAPTCHA_MIN_TOKEN_AGE_MS?: string;
   CAPTCHA_TOKEN_TTL_MS?: string; CAPTCHA_CHALLENGE_TTL_MS?: string; CAPTCHA_POW_TTL_MS?: string;
   CAPTCHA_MAX_CHALLENGES_PER_IP?: string; CAPTCHA_CHALLENGE_ROUNDS?: string; CAPTCHA_CHALLENGE_TRIES?: string;

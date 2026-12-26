@@ -14,7 +14,9 @@ npm run workers:dev
 
 Wrangler 自动构建客户端与题图库。本地默认地址为 `http://127.0.0.1:8789`，健康检查是 `GET /health`。服务仅提供验证码 API 和四个组件资源，根路径 `/` 返回 404。`.dev.vars` 仅供本地使用，已加入忽略规则，不进入分发包。
 
-要使用[单击验证](../README.md#单击验证)，在 `wrangler.jsonc` 的 `vars` 里设置 `"CAPTCHA_MODE": "click"` 并同步更新组件。用户点击一次即可提交，服务端直接返回令牌或拒绝结果。单击模式下无需私有题库，默认构建仍会打包内置图片，运行时不会加载题图。两种模式均建议开启 `CAPTCHA_REQUIRE_INTENT`，并由业务后端核验令牌。
+要使用[滑块拼图](../README.md#滑块拼图)，在 `wrangler.jsonc` 的 `vars` 里设置 `"CAPTCHA_MODE": "puzzle"` 并同步更新组件。拼图和图片回正共用题库，拼图容差由 `CAPTCHA_PUZZLE_TOLERANCE` 单独控制，默认 4 个原图像素。
+
+要使用[单击验证](../README.md#单击验证)，在 `wrangler.jsonc` 的 `vars` 里设置 `"CAPTCHA_MODE": "click"` 并同步更新组件。用户点击一次即可提交，服务端直接返回令牌或拒绝结果。单击模式下无需私有题库，默认构建仍会打包内置图片，运行时不会加载题图。所有模式均建议开启 `CAPTCHA_REQUIRE_INTENT`，并由业务后端核验令牌。
 
 前端接入：
 

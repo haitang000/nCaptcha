@@ -34,20 +34,46 @@ after(async () => { await mf?.dispose(); });
 const get = (path, ip = '192.0.2.1', headers = {}) => mf.dispatchFetch('https://captcha.example' + path, { headers: { 'CF-Connecting-IP': ip, ...headers } });
 const post = (path, body, ip = '192.0.2.1', headers = {}) => mf.dispatchFetch('https://captcha.example/captcha/v1' + path, { method: 'POST', headers: { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-test('Workers 单击模式跨 DO 重建保留 PoW、行为去重和一次性令牌', async t => {
+async function startMode(t, mode) {
   const worker = new Miniflare({ ...convertV4MiniflareOptions({ cf: false, workers: [{
-    name: 'click', modules: true, scriptPath: '.workers/test-bundle.js', compatibilityDate: '2026-10-01',
+    name: mode, modules: true, scriptPath: '.workers/test-bundle.js', compatibilityDate: '2026-10-01',
     durableObjects: { CAPTCHA_STATE: { className: 'CaptchaDurableObject', useSQLite: true } },
     assets: { directory: fileURLToPath(new URL('../../dist/', import.meta.url)), binding: 'ASSETS', run_worker_first: true, routerConfig: { has_user_worker: true } },
-    bindings: { CAPTCHA_SECRET: secret, CAPTCHA_MODE: 'click', CAPTCHA_POW_BITS: '3', CAPTCHA_MIN_SOLVE_MS: '0', CAPTCHA_MIN_TOKEN_AGE_MS: '0' },
+    bindings: { CAPTCHA_SECRET: secret, CAPTCHA_MODE: mode, CAPTCHA_POW_BITS: '3', CAPTCHA_MIN_SOLVE_MS: '0', CAPTCHA_MIN_TOKEN_AGE_MS: '0' },
   }] }), unsafeInspectDurableObjects: true });
   t.after(() => worker.dispose());
   await worker.ready;
-  const ip = '192.0.2.200', sample = clickSample();
+  const ip = '192.0.2.200';
   const send = (path, body, headers) => worker.dispatchFetch('https://captcha.example/captcha/v1/' + path, {
     method: 'POST', headers: { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json', ...clickHeaders, ...headers },
     body: JSON.stringify(body),
   });
+  return { worker, ip, send };
+}
+
+test('Workers 拼图模式支持跨 DO 重建的连续两题和一次性核验', async t => {
+  const { worker, ip, send } = await startMode(t, 'puzzle');
+  const proof = await (await send('pow', {})).json();
+  let result = await (await send('verify', { pow: { prefix: proof.prefix, nonce: nonceFor(proof) } })).json();
+  for (const round of [1, 2]) {
+    const { challenge } = result;
+    assert.equal(challenge.mode, 'puzzle');
+    assert.equal(challenge.round, round);
+    assert.match(challenge.piece, /^data:image\/png;base64,/);
+    assert.equal(challenge.answer, undefined);
+    await worker.unsafeEvictDurableObject('puzzle', 'CaptchaDurableObject', { name: ip });
+    const db = await worker.unsafeGetDurableObjectStorage('puzzle', 'CaptchaDurableObject', { name: ip });
+    const [row] = await db.exec('SELECT value FROM captcha_state WHERE key = ?', 'captcha:challenge:' + challenge.id);
+    result = await (await send('challenge', { id: challenge.id, position: JSON.parse(row.value).answer, trajectory: challengeTrajectory })).json();
+  }
+  const consume = async () => (await send('siteverify', { ip, token: result.token }, { Authorization: 'Bearer ' + secret })).json();
+  assert.deepEqual(await consume(), { success: true });
+  assert.deepEqual(await consume(), { success: false });
+});
+
+test('Workers 单击模式跨 DO 重建保留 PoW、行为去重和一次性令牌', async t => {
+  const { worker, ip, send } = await startMode(t, 'click');
+  const sample = clickSample();
   const issueClick = async () => {
     const proof = await (await send('pow', { hints: sample.hints })).json();
     assert.equal(proof.mode, 'click');
