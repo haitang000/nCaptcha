@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createChallengeTracking, createTracking } from '../src/client/tracking.js';
+import { clickPointerMatches, createChallengeTracking, createTracking } from '../src/client/tracking.js';
 import { passesKeyboardBehavior } from '../src/signals.js';
+
+test('点击事件兼容 WebKit 触摸与触控笔生成的鼠标型 click', () => {
+  for (const pointer of ['mouse', 'touch', 'pen']) assert.equal(clickPointerMatches(pointer, pointer), true);
+  assert.equal(clickPointerMatches('touch', 'mouse'), true);
+  assert.equal(clickPointerMatches('pen', 'mouse'), true);
+  assert.equal(clickPointerMatches('touch', undefined), true);
+  assert.equal(clickPointerMatches('mouse', 'touch'), false);
+  assert.equal(clickPointerMatches('touch', 'pen'), false);
+});
 
 test('浏览器提示采集实际视口、屏幕、时区和语言，变化后刷新且 Intl 不可用时兼容', t => {
   const doc = new EventTarget();

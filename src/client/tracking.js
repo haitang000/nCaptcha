@@ -15,6 +15,12 @@ function pushPoint(points, event) {
   if (points.length > 500) points.splice(0, 250);
 }
 
+// WebKit 会为触摸和触控笔生成 pointerType=mouse 的兼容 click。
+export function clickPointerMatches(activePointer, clickPointerType) {
+  return !clickPointerType || clickPointerType === activePointer ||
+    (clickPointerType === 'mouse' && ['touch', 'pen'].includes(activePointer));
+}
+
 // 每轮图片挑战单独采集；捕获阶段记录松手，确保 change/submit 前已有完整轨迹。
 export function createChallengeTracking(element, puzzle = false) {
   const listeners = new AbortController(), points = [];
@@ -90,7 +96,7 @@ export function createClickTracking(button, signal) {
         return { click: { ...click, key: active.key, holdMs: now - active.t }, trajectory: null };
       }
       if (!active.released || now - active.released > 1000 || event.detail < 1 ||
-        (event.pointerType && event.pointerType !== active.pointer)) return null;
+        !clickPointerMatches(active.pointer, event.pointerType)) return null;
       return { click: { ...click, target: active.target }, trajectory: sampleTrajectory(active.points, 50, 2) };
     },
     reset() { clear(); startedAt = performance.now(); },
