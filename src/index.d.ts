@@ -99,7 +99,9 @@ export interface CaptchaOptions {
   requirePrivateImages?: boolean; minPrivateImages?: number;
   imagesDir?: string; store?: CaptchaStore; namespace?: string; now?: () => number;
   ipqs?: IpqsOptions;
-  /** 默认 blackbox；仅传 ipqs 配置时自动选 ipqs，off 关闭信誉查询。 */
+  /** 默认关闭。true 开启并自动选择检测源，false 强制关闭。 */
+  ipReputationEnabled?: boolean;
+  /** 未指定时按 IPQS/Blackbox 配置自动选择，默认 blackbox；off 始终关闭。 */
   reputationProvider?: 'blackbox' | 'ipqs' | 'off';
   blackbox?: BlackboxOptions;
 }

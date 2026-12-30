@@ -155,6 +155,31 @@ export function createCaptchaCore(options = {}, loadPictures) {
     }
     return result;
   }
+  const ipRiskBits = result => result?.listed === true ? 2 : result?.risk === 'high' ? 4 : result?.risk === 'medium' ? 2 : 0;
+  const failureBits = failures => failures >= 20 ? 4 : failures >= 8 ? 3 : failures >= 3 ? 2 : 0;
+  async function waitForIpRisk(ctx) {
+    const pending = enforceIp(ctx);
+    // 阻断型 IPQS 配置保持原有行为；其余查询最多等一个短的宽限期，再与客户端求解并行。
+    if (config.ipReputation.provider === 'off' || config.ipReputation.blockScore != null) return pending;
+    const waiting = Symbol();
+    let timer;
+    const early = await Promise.race([
+      pending.then(value => ({ value }), error => ({ error })),
+      new Promise(resolve => { timer = setTimeout(() => resolve(waiting), 25); }),
+    ]);
+    clearTimeout(timer);
+    if (early === waiting) {
+      void pending.catch(() => {});
+      return null;
+    }
+    if (early.error) throw early.error;
+    return early.value;
+  }
+  async function requireProofRisk(proof, ipRisk) {
+    if (proof.baseBits === undefined) return;
+    const required = Math.min(28, proof.baseBits + ipRiskBits(ipRisk));
+    if (proof.bits < required) throw new CaptchaError('POW_RETRY', '风险核验已完成，需要重新计算验证凭证', 409);
+  }
   async function spendChallengeBudget(ctx) {
     // 每次开始一组新题扣一次预算；取消、失败、过期和更换 action 均不会退还。
     for (const [scope, identity, limit] of [['ip', ctx.ip, config.challengeRateLimit], ...(ctx.sessionHash ? [['session', ctx.sessionHash, config.sessionChallengeRateLimit]] : [])]) {
@@ -169,8 +194,9 @@ export function createCaptchaCore(options = {}, loadPictures) {
   }
   async function verifyClick(ctx, input, proof, frequency) {
     const elapsedMs = now() - proof.issuedAt;
-    await spendChallengeBudget(ctx);
     const ipRisk = await enforceIp(ctx);
+    await requireProofRisk(proof, ipRisk);
+    await spendChallengeBudget(ctx);
     const networkRisk = Math.max(proof.networkRisk, clickNetworkRisk(ipRisk, await reputation(ctx.ip)));
     const report = assessClickBehavior(input, { requestHeaders: input.requestHeaders, frequency, nowMs: now(),
       previous: proof.requestAssessment, networkRisk });
@@ -235,17 +261,17 @@ export function createCaptchaCore(options = {}, loadPictures) {
       if (!config.enabled) return { prefix: '', bits: 0, expiresInMs: config.powTtlMs };
       if (!validSignals(null, null, input.hints)) throw invalid('浏览器提示格式不正确');
       const requestAssessment = assessRequestContext(input.hints, { requestHeaders: input.requestHeaders, frequency, nowMs: now() });
-      const ipRisk = await enforceIp(ctx);
+      const ipRisk = await waitForIpRisk(ctx);
       const failures = await reputation(ctx.ip);
-      const riskBits = ipRisk.listed === true ? 2 : ipRisk.risk === 'high' ? 4 : ipRisk.risk === 'medium' ? 2 : 0;
-      const bits = Math.min(28, config.powBits + riskBits + requestAssessment.risk.powBits + (failures >= 20 ? 4 : failures >= 8 ? 3 : failures >= 3 ? 2 : 0));
+      const baseBits = Math.min(28, config.powBits + requestAssessment.risk.powBits + failureBits(failures));
+      const bits = Math.min(28, baseBits + ipRiskBits(ipRisk));
       const prefix = crypto.randomBytes(16).toString('hex');
       const ttlMs = remaining(ctx, config.powTtlMs);
       if (method === 'click' && ttlMs <= config.minSolveMs) throw new CaptchaError('INTENT_INVALID', '业务验证凭据即将过期，请重新开始', 403);
       const agent = await agentLures.issue(ctx, prefix);
       const issuedAt = now(), click = method === 'click';
-      await store.set(key('pow', prefix), { ...ctx, bits, requestAssessment, agentTicket: prefix, method,
-        ...(click ? { issuedAt, networkRisk: clickNetworkRisk(ipRisk, failures), agentDigest: clickAgentDigest(prefix, input.requestHeaders) } : {}),
+      await store.set(key('pow', prefix), { ...ctx, bits, baseBits, requestAssessment, agentTicket: prefix, method,
+        ...(click ? { issuedAt, networkRisk: clickNetworkRisk(ipRisk ?? {}, failures), agentDigest: clickAgentDigest(prefix, input.requestHeaders) } : {}),
         expiresAt: issuedAt + ttlMs }, ttlMs);
       return { prefix, bits, expiresInMs: ttlMs, agent, ...(click ? { mode: 'click', minSolveMs: config.minSolveMs } : {}) };
     },
@@ -277,7 +303,8 @@ export function createCaptchaCore(options = {}, loadPictures) {
       if (agentDetected) { await reputation(ctx.ip, true); throw botDetected(); }
       if (accepted.method === 'click') return verifyClick(ctx, input, accepted, frequency);
       if (!validSignals(trajectory, formBehavior, hints)) { await reputation(ctx.ip, true); throw invalid(); }
-      await enforceIp(ctx);
+      const ipRisk = await enforceIp(ctx);
+      await requireProofRisk(accepted, ipRisk);
       // normal 仍是 strict 的兼容别名，请求体不能选择免图片验证。
       const requestAssessment = assessRequestContext(hints, { requestHeaders: input.requestHeaders, frequency, nowMs: now() });
       return challenge(ctx, accepted.agentTicket, higherRisk(accepted.requestAssessment, requestAssessment), accepted.method ?? 'image');

@@ -3,6 +3,7 @@ export interface WorkerEnv {
   CAPTCHA_STATE: DurableObjectNamespace<CaptchaDurableObject>;
   ASSETS: Fetcher;
   CAPTCHA_SECRET: string;
+  CAPTCHA_IP_REPUTATION_ENABLED?: 'true' | 'false';
   CAPTCHA_IP_REPUTATION_PROVIDER?: 'blackbox' | 'ipqs' | 'off';
   CAPTCHA_BLACKBOX_TIMEOUT_MS?: string; CAPTCHA_BLACKBOX_CACHE_TTL_MS?: string;
   IPQS_API_KEY?: string;

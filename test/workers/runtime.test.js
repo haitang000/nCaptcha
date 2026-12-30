@@ -18,7 +18,7 @@ before(async () => {
   mf = new Miniflare({ ...convertV4MiniflareOptions({ cf: false, port: 18879, workers: [{ name: 'captcha', modules: true, scriptPath: '.workers/test-bundle.js', compatibilityDate: '2026-10-01',
     durableObjects: { CAPTCHA_STATE: { className: 'CaptchaDurableObject', useSQLite: true } },
     assets: { directory: fileURLToPath(new URL('../../dist/', import.meta.url)), binding: 'ASSETS', run_worker_first: true, routerConfig: { has_user_worker: true } },
-    bindings: { CAPTCHA_SECRET: secret, CAPTCHA_ALLOWED_ORIGINS: 'https://business.example,http://127.0.0.1:18879', CAPTCHA_POW_BITS: '3', CAPTCHA_MIN_SOLVE_MS: '0', CAPTCHA_MIN_TOKEN_AGE_MS: '0', CAPTCHA_CHALLENGE_TRIES: '3', CAPTCHA_CHALLENGE_RATE_LIMIT: '10000' },
+    bindings: { CAPTCHA_SECRET: secret, CAPTCHA_IP_REPUTATION_ENABLED: 'true', CAPTCHA_ALLOWED_ORIGINS: 'https://business.example,http://127.0.0.1:18879', CAPTCHA_POW_BITS: '3', CAPTCHA_MIN_SOLVE_MS: '0', CAPTCHA_MIN_TOKEN_AGE_MS: '0', CAPTCHA_CHALLENGE_TRIES: '3', CAPTCHA_CHALLENGE_RATE_LIMIT: '10000' },
     outboundService: request => {
       const url = new URL(request.url);
       assert.equal(url.hostname, 'blackbox.ipinfo.app');

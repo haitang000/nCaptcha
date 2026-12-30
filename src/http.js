@@ -22,8 +22,9 @@ export function getClientIp(req, trustedProxies = [], clientIpHeader = 'x-forwar
   }
   return ip;
 }
-export async function readJson(req, maxBytes = 65536) {
-  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new CaptchaError('CONTENT_TYPE', '请发送 application/json', 415);
+export async function readJson(req, maxBytes = 65536, allowPlain = false) {
+  const contentType = req.headers['content-type']?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' && !(allowPlain && contentType === 'text/plain')) throw new CaptchaError('CONTENT_TYPE', allowPlain ? '请发送 JSON 或纯文本 JSON' : '请发送 application/json', 415);
   if (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity') throw new CaptchaError('CONTENT_ENCODING', '不支持压缩请求体', 415);
   if (req.body !== undefined) {
     if (Buffer.byteLength(JSON.stringify(req.body)) > maxBytes) throw new CaptchaError('BODY_TOO_LARGE', '请求体过大', 413);
@@ -107,12 +108,12 @@ export function createHttpHandler(captcha, { basePath = '/captcha/v1', secret, a
       const ip = getClientIp(req, trustedProxies, clientIpHeader);
       const requestHeaders = pickRequestHeaders(req.headers);
       if (route === '/pow' && ['GET', 'POST'].includes(req.method)) {
-        const body = req.method === 'POST' ? await readJson(req) : {};
+        const body = req.method === 'POST' ? await readJson(req, undefined, true) : {};
         sendJson(res, 200, await captcha.createPow({ ip, action: body.action ?? url.searchParams.get('action') ?? 'default', intent: body.intent, hints: body.hints, requestHeaders })); return true;
       }
       const methods = { '/verify': 'verifyBehavior', '/challenge': 'solveChallenge', '/cancel': 'cancelChallenge', '/compat': 'reportAgent' };
       if (methods[route] && req.method === 'POST') {
-        const body = await readJson(req);
+        const body = await readJson(req, undefined, true);
         const result = await captcha[methods[route]]({ ...body, ip, requestHeaders });
         if (result?.challenge) await sendLargeResponse(req, res, jsonHeaders, JSON.stringify(result));
         else sendJson(res, 200, route === '/cancel' ? { cancelled: result } : result);

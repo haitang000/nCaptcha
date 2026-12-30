@@ -39,8 +39,11 @@ const obfuscateClient = {
 // 混淆先于打包，保留 ESM 导出、普通脚本全局入口及 import.meta.url 的构建替换。
 const common = { absWorkingDir: fileURLToPath(root), bundle: true, target: ['es2022'], minify: true, legalComments: 'none', loader: { '.svg': 'dataurl' }, plugins: [obfuscateClient] };
 await fs.mkdir(new URL('dist/', root), { recursive: true });
-await build({ ...common, entryPoints: ['src/client/index.js'], format: 'esm', outfile: 'dist/captcha.esm.js' });
-await build({ ...common, entryPoints: ['src/client/index.js'], format: 'iife', globalName: 'Captcha', define: { 'import.meta.url': 'document.currentScript.src' }, outfile: 'dist/captcha.js' });
 await build({ ...common, entryPoints: ['src/client/pow-worker.js'], format: 'iife', outfile: 'dist/pow-worker.js' });
+// 跨域嵌入无法直接创建远程 Worker；随主脚本下发同一份构建产物，供 Blob Worker 使用。
+const workerSource = await fs.readFile(new URL('dist/pow-worker.js', root), 'utf8');
+const inlineWorker = { __NCAPTCHA_POW_WORKER_SOURCE__: JSON.stringify(workerSource) };
+await build({ ...common, entryPoints: ['src/client/index.js'], format: 'esm', define: inlineWorker, outfile: 'dist/captcha.esm.js' });
+await build({ ...common, entryPoints: ['src/client/index.js'], format: 'iife', globalName: 'Captcha', define: { ...inlineWorker, 'import.meta.url': 'document.currentScript.src' }, outfile: 'dist/captcha.js' });
 await build({ ...common, entryPoints: ['src/client/captcha.css'], outfile: 'dist/captcha.css' });
 console.log('已构建 ESM、普通脚本、Worker 和独立样式；仅验证相关模块已混淆。');

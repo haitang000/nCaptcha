@@ -23,6 +23,24 @@ test('单击模式支持 Node 和 Workers，跳过题库，切回图片前校验
   assert.throws(() => createCaptcha({ mode: 'click', powTtlMs: 1000, minSolveMs: 1000 }), /有效期/);
 });
 
+test('单击首次求解期间可并行查询名单，命中后要求更高 PoW 且不扣点击预算', async t => {
+  let finish;
+  const f = fixture({ mode: 'click', challengeRateLimit: 1, blackbox: {
+    fetch: () => new Promise(resolve => { finish = () => resolve(new Response('Y')); }),
+  } });
+  t.after(() => f.close());
+  const sample = clickSample(), publicContext = { ...context, ip: '8.8.8.8' };
+  const first = await f.captcha.createPow({ ...publicContext, hints: sample.hints });
+  assert.equal(first.bits, 3);
+  const rejected = f.captcha.verifyBehavior({ ...publicContext, ...sample, pow: { prefix: first.prefix, nonce: nonceFor(first) } });
+  finish();
+  await assert.rejects(rejected, code('POW_RETRY'));
+  const second = await f.captcha.createPow({ ...publicContext, hints: sample.hints });
+  assert.equal(second.bits, 5);
+  const result = await f.captcha.verifyBehavior({ ...publicContext, ...sample, pow: { prefix: second.prefix, nonce: nonceFor(second) } });
+  assert.match(result.token, /^[a-f0-9]{64}$/);
+});
+
 test('单击评测逐项匹配预期，服务端独立执行并隐藏原因', async t => {
   for (const { name, input, headers, expectedPass, reason } of clickScenarios) await t.test(name, async t => {
     const report = assessClickBehavior(input, { requestHeaders: headers });

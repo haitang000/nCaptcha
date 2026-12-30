@@ -27,14 +27,12 @@ Wrangler 自动构建客户端与题图库。本地默认地址为 `http://127.0
   const captcha = Captcha.render('#captcha', {
     apiUrl: 'https://your-captcha.example/captcha/v1',
     action: 'register',
-    // 跨域 Worker 脚本受限时，将 pow-worker.js 放到业务同源目录：
-    // workerUrl: '/captcha/pow-worker.js',
   });
   // 单击模式请先点击验证按钮。在表单 submit 中 await captcha.verify() 取得 token 交给业务后端。
 </script>
 ```
 
-ES module 地址仍为 `/captcha/assets/captcha.esm.js`；CSS 和 PoW Worker 与脚本同目录。跨域 Worker 加载受限时会回退到主线程分块计算。完整表单接入示例见主 README。
+ES module 地址仍为 `/captcha/assets/captcha.esm.js`；CSS 和 PoW Worker 与脚本同目录。跨域页面默认使用主脚本内嵌的 Blob Worker，不再直接创建跨域 URL Worker。若业务页面的 CSP 不允许 `blob:` Worker，会回退到主线程分块计算；需要 Worker 并行计算时可配置 `worker-src 'self' blob:`。设置 `workerUrl` 可显式使用业务同源目录中的 `pow-worker.js`。完整表单接入示例见主 README。
 
 ## 部署
 
@@ -91,6 +89,8 @@ npm run build:workers -- --images-dir ./.private-puzzles --private
 本地也支持绝对路径；云端 CI 应使用随源码提供的相对目录。无有效 PNG 时构建失败。`CAPTCHA_IMAGES_DIR` 仅适用于 Node 服务，Workers 不读取服务器目录。内置 10 张图片用于示例，均按明确的上下方向线索筛选，可换成自己的题库；来源与筛选标准见 [题图库说明](../assets/puzzles/README.md)。
 
 `wrangler.jsonc.vars` 支持主 README 对应的 `CAPTCHA_*` 字符串配置，包括模式、PoW 难度、TTL、角度容差和限流。`CAPTCHA_SECRET` 使用 secret 设置；修改配置后重新部署。Workers 版没有管理后台。
+
+IP 信誉检测默认关闭，因此不会请求第三方名单。仓库的 `wrangler.jsonc` 已设置 `CAPTCHA_IP_REPUTATION_PROVIDER="blackbox"` 和 `CAPTCHA_IP_REPUTATION_ENABLED="false"`，需要时将总开关改为 `"true"` 即可开启 Blackbox，无需新增 Secret。选择 IPQS 时将 provider 改为 `"ipqs"`，并通过 `npx wrangler secret put IPQS_API_KEY` 配置密钥。将总开关设为 `"false"` 或将 provider 设为 `"off"` 均可关闭。
 
 ## 验证
 

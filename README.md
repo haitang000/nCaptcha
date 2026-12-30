@@ -37,7 +37,7 @@
 
 前端沿用 `Captcha.render()`。用户点一次“我不是机器人”即可提交，也可以聚焦后按回车或空格。后台自动完成 PoW 和必要的等待。通过后触发 `onSuccess(token)`，拒绝时提示重试，全程不显示图片或滑块。业务后端仍需调用 `consumeToken()` 或 `/siteverify` 核验并消费一次性令牌。
 
-- **预热**默认开启。建议在表单显示时就调用 `Captcha.render()`，让 PoW 计算和最短等待与填写表单的时间重叠。组件识别出单击模式后，若预热凭证即将过期或已重置，指针再次进入按钮或按钮重新获得焦点时会按需预热。设置 `prewarm: false` 会将这些准备工作推迟到验证时。
+- **预热**默认开启。建议在表单显示时就调用 `Captcha.render()`，让 PoW 计算和最短等待与填写表单的时间重叠。组件识别出单击模式后，若预热凭证即将过期或已重置，指针再次进入按钮或按钮重新获得焦点时会按需预热。设置 `prewarm: false` 会将这些准备工作推迟到验证时。跨域加载组件时，默认用内联 Blob Worker 计算，不再请求远程 Worker 脚本；业务页面的 CSP 若禁止 `blob:` Worker，会安全回退到主线程，允许 `worker-src blob:` 可保留后台计算。
 - **表单提交**可用 `getToken()` 读取结果，或用 `await captcha.verify()` 等待已开始的验证。尚未点击时，直接调用 `verify()` 会收到 `CLICK_REQUIRED`。使用 `trigger` 时，成功动画可以在令牌等待期间播放，`onSuccess` 仍会等令牌可用后才触发。
 - **判定**会核对按钮范围、按下和松开的顺序与时长、鼠标接近轨迹或键盘激活记录。触屏、触控笔和已停在按钮上的鼠标无需移动。缺少有效记录、自动化标记、机械轨迹、短时突发或综合风险过高会触发 `BEHAVIOR_REJECTED`。点击拒绝后要重新获取 PoW，组件会在下次点击时自动处理。
 - **请求校验**覆盖 `POST /pow` 和 `POST /verify` 两个阶段。直接调用核心 API 时，两次都要提供浏览器 `hints` 和服务端提取的 `requestHeaders`，包括一致的 User-Agent 以及语言或 Fetch Metadata。HTTP、Express 和 Fetch 适配器会自动提取请求头。旧版组件缺少单击记录，无法使用此模式。
@@ -282,6 +282,8 @@ A/B 会自动报告当前票据；C 在业务后端调用 `consumeToken` 或 `/s
 | `POST /captcha/v1/reputation` | **Bearer 密钥** | 查询指定访客 IP 的名单命中或风险报告 |
 | `GET /health` | 公开 | 服务健康检查 |
 
+公开验证端点的请求体为 JSON，可发送 `Content-Type: text/plain` 避免跨域预检；仍兼容 `application/json`。`/siteverify`、`/intent` 和 `/reputation` 只接受 `application/json`，不得向浏览器开放。
+
 ### 核心参数 (`createCaptcha` / 环境变量)
 
 | 参数 | 环境变量 | 默认值 | 说明 |
@@ -381,20 +383,21 @@ console.log(report.risk); // { score: 0, level: 'low', signals: [], powBits: 0 }
 
 PoW、挑战和令牌的服务端状态保留本轮最高风险报告，随原记录 TTL 到期。单击模式还保存本轮 User-Agent 的摘要。服务端不保存 Cookie、Authorization、原始请求头、时区名称或语言列表。公开验证码响应不返回详细评分。
 
-### IP 信誉检测：Blackbox 与 Cloudflare Tunnel
+### IP 信誉检测（可选）：Blackbox 与 Cloudflare Tunnel
 
-Node 服务在 `.env` 中配置以下内容，重启后启用。示例适用于 `cloudflared` 与验证码服务在同一台机器；若部署在容器或其他主机，`CAPTCHA_TRUSTED_PROXIES` 应填写服务实际看到的紧邻代理地址。
+IP 信誉检测默认关闭，不访问第三方服务。需要额外名单或代理风险信号时，可打开 `ipReputationEnabled` 或 `CAPTCHA_IP_REPUTATION_ENABLED=true`。Node 服务在 `.env` 中配置以下内容，重启后生效。示例适用于 `cloudflared` 与验证码服务在同一台机器。若部署在容器或其他主机，`CAPTCHA_TRUSTED_PROXIES` 应填写服务实际看到的紧邻代理地址。
 
 ```dotenv
 HOST=127.0.0.1
 CAPTCHA_TRUSTED_PROXIES=127.0.0.1,::1
 CAPTCHA_CLIENT_IP_HEADER=cf-connecting-ip
+CAPTCHA_IP_REPUTATION_ENABLED=true
 CAPTCHA_IP_REPUTATION_PROVIDER=blackbox
 ```
 
 只对来自可信代理的连接读取 `CF-Connecting-IP`，不采用请求体自报的 IP。不要把源站端口开放为可绕过 Tunnel 的入口。可信代理缺少有效 Cloudflare IP 头时返回 `CLIENT_IP_INVALID`，不会回退到本机 IP 并跳过查询。支持 IPv6；若 Cloudflare 开启 Pseudo IPv4 的 `Overwrite Headers`，使用 `CF-Connecting-IPv6` 恢复真实地址。业务后端核验 Token 时也必须传入同一个真实访客 IP。
 
-Blackbox v1 无需 API Key，按访客 IP 查询 `https://blackbox.ipinfo.app/api/v1/{ip}`。服务未设置检测源且未配置 IPQS 时默认使用 Blackbox；示例明确指定 `blackbox`，即使保留了旧的 IPQS Key 也不会调用 IPQS。查询结果只表示名单是否命中，不提供数值信誉分或具体代理类别：
+打开开关后，未显式指定 `reputationProvider` 时，已配置 IPQS 则使用 IPQS，否则使用 Blackbox v1。以下示例显式指定 `blackbox`，即使保留了旧的 IPQS Key 也不会调用 IPQS。Blackbox 无需 API Key，按访客 IP 查询 `https://blackbox.ipinfo.app/api/v1/{ip}`。查询结果只表示名单是否命中，不提供数值信誉分或具体代理类别：
 
 | 返回值 | 报告字段 | 默认处理 |
 | :--- | :--- | :--- |
@@ -404,11 +407,16 @@ Blackbox v1 无需 API Key，按访客 IP 查询 `https://blackbox.ipinfo.app/ap
 
 Blackbox 报告的 `fraudScore` 始终为 `null`、`risk` 为 `unknown`，通过 `listed` 判断命中。命中会增加 PoW 难度，单击模式还会把它计入综合风险。单独命中不会自动封禁。新增难度与本地失败次数的惩罚叠加，总上限仍为 28 位。Blackbox 服务端自身可能缓存结果最长 30 天，检测能力与更新时效见[官方文档](https://blackbox.ipinfo.app/)。
 
+签发 PoW 时，普通查询最多等待 25ms，慢查询继续与客户端求解并行；核验和签发令牌前仍会等待最终信誉结果。若风险升高导致原 PoW 难度不足，服务端返回 `POW_RETRY` 且不签发令牌，组件会自动获取新凭证并重新求解。配置了 IPQS `blockScore` 的阻断型检查仍在签发 PoW 前等待查询结果。
+
 | `createCaptcha` 参数 | 环境变量 | 默认值 |
 | :--- | :--- | :--- |
-| `reputationProvider` | `CAPTCHA_IP_REPUTATION_PROVIDER` | `blackbox`；可选 `ipqs`、`off` |
+| `ipReputationEnabled` | `CAPTCHA_IP_REPUTATION_ENABLED` | `false`，`true` 开启，`false` 强制关闭 |
+| `reputationProvider` | `CAPTCHA_IP_REPUTATION_PROVIDER` | 按配置自动选择，默认 `blackbox`，可选 `ipqs`、`off` |
 | `blackbox.timeoutMs` | `CAPTCHA_BLACKBOX_TIMEOUT_MS` | 2500ms，覆盖请求和响应体读取 |
 | `blackbox.cacheTtlMs` | `CAPTCHA_BLACKBOX_CACHE_TTL_MS` | 3600000ms（一小时） |
+
+内嵌时使用 `createCaptcha({ ipReputationEnabled: true })` 开启，未另外配置 IPQS 时使用 Blackbox，也可传入 `false` 强制关闭。为兼容已有配置，未设置开关时显式传入 `reputationProvider: 'blackbox'`、`reputationProvider: 'ipqs'`、Blackbox 配置或 IPQS 配置仍会启用对应检测源。关闭配置优先，`ipReputationEnabled: false` 或 `reputationProvider: 'off'` 都会返回 `disabled`。
 
 单实例内同一 IP 的并发查询合并，缓存使用验证码实例的存储；多副本需共享存储和 namespace。Workers 的 SQLite 缓存可在 Durable Object 重建后继续使用。查询失败缓存最多 30 秒，不立即重试。不同检测源的缓存独立。内网、回环和保留地址跳过外部查询并返回 `skipped`。
 
@@ -428,11 +436,11 @@ Blackbox 查询成功的报告示例（仅展示格式）：
 {"provider":"blackbox","ip":"8.8.8.8","status":"ok","listed":true,"fraudScore":null,"risk":"unknown","checkedAt":1793404800000}
 ```
 
-该查询接口本身不执行拦截，与验证流程共享缓存和单 IP 限流。也可直接调用 `await captcha.checkIpReputation({ ip })`。设置 `CAPTCHA_IP_REPUTATION_PROVIDER=off` 关闭查询，此时返回 `status: "disabled"`。`CAPTCHA_ENABLED=false` 会关闭自动验证和自动信誉检查，但显式查询接口仍可使用。
+该查询接口本身不执行拦截，与验证流程共享缓存和单 IP 限流。也可直接调用 `await captcha.checkIpReputation({ ip })`。默认关闭，或设置 `ipReputationEnabled: false`、`CAPTCHA_IP_REPUTATION_ENABLED=false` 时，查询返回 `status: "disabled"`。`CAPTCHA_ENABLED=false` 会关闭自动验证流程中的信誉检查，已启用的显式查询接口仍可使用。
 
-Workers 本地在 `.dev.vars`、云端在 Worker 的 `vars` 中设置 `CAPTCHA_IP_REPUTATION_PROVIDER=blackbox`，无需添加供应商 Secret。Workers 自动从 Cloudflare 请求头读取真实 IP，无需 Node 的可信代理配置。
+Workers 本地在 `.dev.vars`、云端在 Worker 的 `vars` 中设置 `CAPTCHA_IP_REPUTATION_ENABLED=true` 开启检测，再按需指定 `CAPTCHA_IP_REPUTATION_PROVIDER`。未指定 provider 且没有 IPQS 配置时使用 Blackbox，无需添加供应商 Secret。仓库的 `wrangler.jsonc` 已设置为 `blackbox` 且总开关为 `false`，需要时将总开关改为 `true`。Workers 自动从 Cloudflare 请求头读取真实 IP，无需 Node 的可信代理配置。
 
-IPQS 保留为可选检测源：设置 `CAPTCHA_IP_REPUTATION_PROVIDER=ipqs` 并配置 `IPQS_API_KEY`，或内嵌时使用 `createCaptcha({ reputationProvider: 'ipqs', ipqs: { apiKey } })`。为兼容先前配置，未显式指定检测源而提供 IPQS Key / `ipqs` 对象时自动选用 IPQS。密钥只由服务端持有；Workers 云端使用 `npx wrangler secret put IPQS_API_KEY`。
+IPQS 保留为可选检测源。启用检测后设置 `CAPTCHA_IP_REPUTATION_PROVIDER=ipqs` 并配置 `IPQS_API_KEY`，或内嵌时使用 `createCaptcha({ ipReputationEnabled: true, reputationProvider: 'ipqs', ipqs: { apiKey } })`。为兼容先前配置，未设置开关且显式提供 IPQS Key 或 `ipqs` 对象时仍会自动选用 IPQS。示例模板已显式填写关闭开关，需要先改为开启再选择检测源。密钥只由服务端持有，Workers 云端使用 `npx wrangler secret put IPQS_API_KEY`。
 
 | `ipqs` 参数 | 环境变量 | 默认值 |
 | :--- | :--- | :--- |

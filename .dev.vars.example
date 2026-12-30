@@ -1,6 +1,8 @@
 # 复制为 .dev.vars，用自己的随机密钥替换占位符；不会部署到云端。
 CAPTCHA_SECRET="replace-with-your-own-random-secret-at-least-32-characters"
-# 默认 Blackbox v1，无需 API Key。
+# IP 信誉检测默认关闭。模板已显式填写 false，需要时改为 true 即可开启 Blackbox。
+CAPTCHA_IP_REPUTATION_ENABLED="false"
+# 未指定时，已配置 IPQS 则选 IPQS，否则使用无需 Key 的 Blackbox。
 CAPTCHA_IP_REPUTATION_PROVIDER="blackbox"
 # 选择 puzzle 滑块拼图或 click 单击验证。部署时在 wrangler.jsonc 的 vars 中设置同名配置。
 # CAPTCHA_MODE="puzzle"
@@ -15,7 +17,7 @@ CAPTCHA_REQUIRE_INTENT="false"
 CAPTCHA_REQUIRE_PRIVATE_IMAGES="false"
 # CAPTCHA_BLACKBOX_TIMEOUT_MS="2500"
 # CAPTCHA_BLACKBOX_CACHE_TTL_MS="3600000"
-# 可选 IPQS：provider 改为 ipqs，云端使用 npx wrangler secret put IPQS_API_KEY。
+# 可选 IPQS：开启检测后将 provider 改为 ipqs，云端使用 npx wrangler secret put IPQS_API_KEY。
 IPQS_API_KEY=""
 # CAPTCHA_IPQS_TIMEOUT_MS="2500"
 # CAPTCHA_IPQS_CACHE_TTL_MS="3600000"

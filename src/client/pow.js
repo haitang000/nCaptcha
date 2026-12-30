@@ -8,19 +8,34 @@ export function delay(ms, signal) {
     signal.addEventListener('abort', onAbort, { once: true });
   });
 }
-// 与 /pow 并行下载脚本。在参数返回前加载失败也要记住，避免向已退出的 Worker 发消息。
-export function startPowWorker(url) {
+// 跨域 URL 无法直接创建 Worker，使用构建时内联的同源 Blob；严格 CSP 拒绝时回退主线程。
+export function startPowWorker(url, inlineSource = '') {
   if (typeof Worker === 'undefined') return null;
+  let workerUrl = url, blobUrl = '';
   try {
-    const worker = new Worker(url);
-    const pending = { worker };
+    if (inlineSource) {
+      blobUrl = URL.createObjectURL(new Blob([inlineSource], { type: 'text/javascript' }));
+      workerUrl = blobUrl;
+    }
+    const worker = new Worker(workerUrl);
+    const pending = { worker, blobUrl };
     worker.onerror = event => {
       event.preventDefault();
       worker.terminate();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
       pending.worker = null;
     };
     return pending;
-  } catch { return null; }
+  } catch {
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    return null;
+  }
+}
+export function stopPowWorker(pending) {
+  if (!pending) return;
+  pending.worker?.terminate();
+  if (pending.blobUrl) URL.revokeObjectURL(pending.blobUrl);
+  pending.blobUrl = '';
 }
 export async function solvePow({ prefix, bits, expiresInMs }, worker, signal) {
   if (!Number.isInteger(bits) || bits < 0 || bits > 28 || typeof prefix !== 'string' || prefix.length > 128 || !Number.isFinite(expiresInMs) || expiresInMs <= 0) throw new Error('服务端返回了不正确的 PoW 参数');

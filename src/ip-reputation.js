@@ -20,10 +20,16 @@ export function resolveIpqsOptions(options) {
 }
 
 export function resolveReputationOptions(options) {
-  const provider = options.reputationProvider ?? (options.ipqs ? 'ipqs' : 'blackbox');
-  if (!['blackbox', 'ipqs', 'off'].includes(provider)) throw new TypeError('reputationProvider 必须为 blackbox、ipqs 或 off');
+  if (options.ipReputationEnabled !== undefined && typeof options.ipReputationEnabled !== 'boolean') throw new TypeError('ipReputationEnabled 必须为布尔值');
+  let provider = options.reputationProvider;
+  if (provider !== undefined && !['blackbox', 'ipqs', 'off'].includes(provider)) throw new TypeError('reputationProvider 必须为 blackbox、ipqs 或 off');
   // 即使未选用 IPQS，也校验显式提供的配置，避免配置错误被静默忽略。
   const ipqs = resolveIpqsOptions(options.ipqs);
+  if (options.ipReputationEnabled === false) return { provider: 'off' };
+  if (provider === undefined) {
+    if (options.ipReputationEnabled !== true && !ipqs && options.blackbox === undefined) return { provider: 'off' };
+    provider = ipqs ? 'ipqs' : 'blackbox';
+  }
   if (provider === 'off') return { provider };
   if (provider === 'ipqs') {
     if (!ipqs) throw new TypeError('选择 ipqs 时必须配置 ipqs.apiKey / IPQS_API_KEY');
@@ -48,7 +54,11 @@ export function reputationOptionsFromEnv(env) {
   const options = {};
   const ipqs = ipqsOptionsFromEnv(env);
   if (ipqs) options.ipqs = ipqs;
-  options.reputationProvider = env.CAPTCHA_IP_REPUTATION_PROVIDER ?? (ipqs ? 'ipqs' : 'blackbox');
+  if (env.CAPTCHA_IP_REPUTATION_ENABLED !== undefined) {
+    if (!['true', 'false'].includes(env.CAPTCHA_IP_REPUTATION_ENABLED)) throw new TypeError('CAPTCHA_IP_REPUTATION_ENABLED 必须为 true 或 false');
+    options.ipReputationEnabled = env.CAPTCHA_IP_REPUTATION_ENABLED === 'true';
+  }
+  if (env.CAPTCHA_IP_REPUTATION_PROVIDER !== undefined && env.CAPTCHA_IP_REPUTATION_PROVIDER !== '') options.reputationProvider = env.CAPTCHA_IP_REPUTATION_PROVIDER;
   const blackbox = {};
   for (const [key, name] of Object.entries({ timeoutMs: 'CAPTCHA_BLACKBOX_TIMEOUT_MS', cacheTtlMs: 'CAPTCHA_BLACKBOX_CACHE_TTL_MS' })) {
     if (env[name] !== undefined && env[name] !== '') blackbox[key] = Number(env[name]);

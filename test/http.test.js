@@ -122,9 +122,23 @@ test('静态资源按客户端能力压缩，禁用 gzip 时返回相同原文',
   assert.equal(head.headers.get('content-encoding'), 'gzip');
   assert.equal(await head.text(), '');
 });
+test('公开验证端点接受无需预检的纯文本 JSON，后端核验仍只接受 JSON', async t => {
+  const { base } = await serverFor(t);
+  const headers = { 'Content-Type': 'text/plain', Origin: 'https://business.example' };
+  const pow = await fetch(base + '/captcha/v1/pow?action=login', { method: 'POST', headers, body: JSON.stringify({ action: 'login' }) });
+  assert.equal(pow.headers.get('access-control-allow-origin'), 'https://business.example');
+  assert.equal(pow.headers.get('vary'), 'Origin');
+  const issued = await pow.json();
+  assert.match(issued.prefix, /^[a-f0-9]{32}$/);
+  const backend = await fetch(base + '/captcha/v1/siteverify', {
+    method: 'POST', headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'text/plain' }, body: '{}',
+  });
+  assert.equal(backend.status, 415);
+});
+
 test('格式错误、大小限制、请求限流与挂载路径', async t => {
   const f = await serverFor(t, { rateLimit: 2 });
-  assert.equal((await fetch(f.base + '/captcha/v1/verify', { method: 'POST', body: '{}' })).status, 415);
+  assert.equal((await fetch(f.base + '/captcha/v1/verify', { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: '{}' })).status, 415);
   assert.equal((await fetch(f.base + '/captcha/v1/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' })).status, 400);
   assert.equal((await f.post('/verify', [])).status, 400);
   assert.equal((await f.post('/verify', { large: 'x'.repeat(65537) })).status, 413);
@@ -199,7 +213,7 @@ test('Tunnel HTTP 链路用访客 IP 查询 IPQS、提高 PoW，并保持令牌 
   assert.equal(missing.status, 400); assert.equal((await missing.json()).code, 'CLIENT_IP_INVALID');
 });
 
-test('Tunnel HTTP 默认查询 Blackbox，名单命中影响 PoW，完整验证与后端查询不需要供应商 Key', async t => {
+test('Tunnel HTTP 启用 Blackbox 后名单命中影响 PoW，完整验证与后端查询不需要供应商 Key', async t => {
   const requests = [];
   const f = await serverFor(t, { blackbox: { fetch: async url => { requests.push(url.href); return new Response('Y'); } } }, { trustedProxies: ['127.0.0.1'], clientIpHeader: 'cf-connecting-ip' });
   const headers = { 'CF-Connecting-IP': '8.8.8.8', 'X-Forwarded-For': '1.1.1.1' };

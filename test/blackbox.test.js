@@ -3,23 +3,37 @@ import assert from 'node:assert/strict';
 import { fixture, nonceFor, challengeTrajectory } from './helpers.js';
 import { configFromEnv } from '../src/server.js';
 import { workerConfig } from '../workers/config.js';
+import { resolveReputationOptions } from '../src/ip-reputation.js';
 
 const context = { ip: '8.8.8.8', action: 'login' };
 const secret = 'blackbox-config-test-secret-at-least-32-characters';
 
-test('Node 与 Workers 默认选 Blackbox，支持显式关闭与可选 IPQS', () => {
+test('IP 信誉默认关闭，布尔开关与显式检测源保持兼容', () => {
   for (const parse of [configFromEnv, workerConfig]) {
-    assert.equal(parse({ CAPTCHA_SECRET: secret }).options.reputationProvider, 'blackbox');
-    const config = parse({ CAPTCHA_SECRET: secret, CAPTCHA_IP_REPUTATION_PROVIDER: 'blackbox', CAPTCHA_BLACKBOX_TIMEOUT_MS: '1200', CAPTCHA_BLACKBOX_CACHE_TTL_MS: '1000', IPQS_API_KEY: 'unused-ipqs-key' });
-    assert.equal(config.options.reputationProvider, 'blackbox'); assert.equal(config.options.blackbox.timeoutMs, 1200);
-    assert.equal(config.options.blackbox.cacheTtlMs, 1000);
-    assert.equal(parse({ CAPTCHA_SECRET: secret, CAPTCHA_IP_REPUTATION_PROVIDER: 'off' }).options.reputationProvider, 'off');
-    assert.equal(parse({ CAPTCHA_SECRET: secret, IPQS_API_KEY: 'optional-ipqs-key' }).options.reputationProvider, 'ipqs');
-    for (const extra of [{ CAPTCHA_IP_REPUTATION_PROVIDER: 'invalid' }, { CAPTCHA_IP_REPUTATION_PROVIDER: 'ipqs' }, { CAPTCHA_BLACKBOX_TIMEOUT_MS: '0' }, { CAPTCHA_BLACKBOX_CACHE_TTL_MS: 'NaN' }]) {
+    const resolved = extra => resolveReputationOptions(parse({ CAPTCHA_SECRET: secret, ...extra }).options);
+    assert.equal(resolved({}).provider, 'off');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'false' }).provider, 'off');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'false', CAPTCHA_IP_REPUTATION_PROVIDER: 'blackbox', IPQS_API_KEY: 'unused-ipqs-key' }).provider, 'off');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'true' }).provider, 'blackbox');
+    const config = resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'true', CAPTCHA_IP_REPUTATION_PROVIDER: 'blackbox', CAPTCHA_BLACKBOX_TIMEOUT_MS: '1200', CAPTCHA_BLACKBOX_CACHE_TTL_MS: '1000', IPQS_API_KEY: 'unused-ipqs-key' });
+    assert.equal(config.provider, 'blackbox'); assert.equal(config.timeoutMs, 1200);
+    assert.equal(config.cacheTtlMs, 1000);
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_PROVIDER: 'blackbox', IPQS_API_KEY: 'unused-ipqs-key' }).provider, 'blackbox');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_PROVIDER: 'off' }).provider, 'off');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'true', IPQS_API_KEY: 'optional-ipqs-key' }).provider, 'ipqs');
+    assert.equal(resolved({ IPQS_API_KEY: 'optional-ipqs-key' }).provider, 'ipqs');
+    assert.equal(resolved({ CAPTCHA_IP_REPUTATION_ENABLED: 'true', CAPTCHA_IP_REPUTATION_PROVIDER: 'ipqs', IPQS_API_KEY: 'optional-ipqs-key' }).provider, 'ipqs');
+    assert.equal(resolved({ CAPTCHA_BLACKBOX_TIMEOUT_MS: '1200' }).provider, 'blackbox');
+    for (const extra of [{ CAPTCHA_IP_REPUTATION_ENABLED: '' }, { CAPTCHA_IP_REPUTATION_ENABLED: 'yes' }, { CAPTCHA_IP_REPUTATION_PROVIDER: 'invalid' }, { CAPTCHA_IP_REPUTATION_PROVIDER: 'ipqs' }, { CAPTCHA_BLACKBOX_TIMEOUT_MS: '0' }, { CAPTCHA_BLACKBOX_CACHE_TTL_MS: 'NaN' }]) {
       assert.throws(() => parse({ CAPTCHA_SECRET: secret, ...extra }), TypeError);
     }
   }
-  for (const options of [{ reputationProvider: 'bad' }, { reputationProvider: 'ipqs' }, { blackbox: null }, { blackbox: [] }, { blackbox: { timeoutMs: 10001 } }, { blackbox: { fetch: false } }]) {
+  assert.equal(resolveReputationOptions({}).provider, 'off');
+  assert.equal(resolveReputationOptions({ ipReputationEnabled: false, reputationProvider: 'blackbox', blackbox: { timeoutMs: 1200 } }).provider, 'off');
+  assert.equal(resolveReputationOptions({ ipReputationEnabled: true }).provider, 'blackbox');
+  assert.equal(resolveReputationOptions({ ipReputationEnabled: true, reputationProvider: 'off' }).provider, 'off');
+  assert.equal(resolveReputationOptions({ ipqs: { apiKey: 'optional-ipqs-key' } }).provider, 'ipqs');
+  for (const options of [{ ipReputationEnabled: 'true' }, { reputationProvider: 'bad' }, { reputationProvider: 'ipqs' }, { blackbox: null }, { blackbox: [] }, { blackbox: { timeoutMs: 10001 } }, { blackbox: { fetch: false } }]) {
     assert.throws(() => fixture(options), TypeError);
   }
 });
@@ -80,7 +94,7 @@ test('E、畸形文本、HTTP 错误和网络异常明确为未知，不伪造�
   }
 });
 
-test('Blackbox 超时涵盖响应体，故障短暂缓存后恢复，off 与私网不出站', async t => {
+test('Blackbox 超时涵盖响应体，故障短暂缓存后恢复，默认/显式关闭与私网不出站', async t => {
   for (const stalledBody of [false, true]) {
     let signal, finish;
     const f = fixture({ blackbox: { timeoutMs: 20, fetch: async (_url, init) => {
@@ -100,7 +114,9 @@ test('Blackbox 超时涵盖响应体，故障短暂缓存后恢复，off 与私�
   f.advance(1);
   assert.equal((await f.captcha.checkIpReputation(context)).listed, false); assert.equal(calls, 2);
   for (const ip of ['127.0.0.1', '10.0.0.1', '192.168.1.1', '::1', '2001:db8::1']) assert.equal((await f.captcha.checkIpReputation({ ip })).status, 'skipped');
-  const off = fixture({ reputationProvider: 'off', blackbox: { fetch: fetcher } }); t.after(() => off.close());
+  const defaultOff = fixture(); t.after(() => defaultOff.close());
+  assert.equal((await defaultOff.captcha.checkIpReputation(context)).status, 'disabled'); assert.equal(calls, 2);
+  const off = fixture({ ipReputationEnabled: false, reputationProvider: 'blackbox', blackbox: { fetch: fetcher } }); t.after(() => off.close());
   assert.equal((await off.captcha.checkIpReputation(context)).status, 'disabled'); assert.equal(calls, 2);
 });
 

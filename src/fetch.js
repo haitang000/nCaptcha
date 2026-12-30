@@ -7,8 +7,9 @@ export const clientAssets = new Set(['captcha.js', 'captcha.esm.js', 'captcha.cs
 export function jsonResponse(status, data, headers = {}) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 }
-export async function readRequestJson(request, maxBytes = 65536) {
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new CaptchaError('CONTENT_TYPE', '请发送 application/json', 415);
+export async function readRequestJson(request, maxBytes = 65536, allowPlain = false) {
+  const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' && !(allowPlain && contentType === 'text/plain')) throw new CaptchaError('CONTENT_TYPE', allowPlain ? '请发送 JSON 或纯文本 JSON' : '请发送 application/json', 415);
   if (request.headers.has('content-encoding') && request.headers.get('content-encoding') !== 'identity') throw new CaptchaError('CONTENT_ENCODING', '不支持压缩请求体', 415);
   if (Number(request.headers.get('content-length')) > maxBytes) throw new CaptchaError('BODY_TOO_LARGE', '请求体过大', 413);
   const reader = request.body?.getReader();
@@ -70,12 +71,12 @@ export function createFetchHandler(captcha, { basePath = '/captcha/v1', assetPat
       const ip = getIp(request);
       const requestHeaders = pickRequestHeaders(request.headers);
       if (route === '/pow' && ['GET', 'POST'].includes(request.method)) {
-        const body = request.method === 'POST' ? await readRequestJson(request) : {};
+        const body = request.method === 'POST' ? await readRequestJson(request, undefined, true) : {};
         return jsonResponse(200, await captcha.createPow({ ip, action: body.action ?? url.searchParams.get('action') ?? 'default', intent: body.intent, hints: body.hints, requestHeaders }), headers);
       }
       const methods = { '/verify': 'verifyBehavior', '/challenge': 'solveChallenge', '/cancel': 'cancelChallenge', '/compat': 'reportAgent' };
       if (methods[route] && request.method === 'POST') {
-        const body = await readRequestJson(request);
+        const body = await readRequestJson(request, undefined, true);
         const value = await captcha[methods[route]]({ ...body, ip, requestHeaders });
         return jsonResponse(200, route === '/cancel' ? { cancelled: value } : value, headers);
       }

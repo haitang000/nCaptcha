@@ -6,6 +6,54 @@ const widget = '.widget';
 const verifyUrl = '**/click/v1/verify';
 const mockToken = { token: 'a'.repeat(64), expiresInMs: 30000, usableAfterMs: 50 };
 
+test('纯文本验证请求遇旧版 415 时改用 JSON 重试', async ({ page }) => {
+  await page.goto('/test');
+  await page.evaluate(() => {
+    window.attempts = [];
+    window.widget = Captcha.render('#one', { apiUrl: '/click/v1', prewarm: false,
+      fetch: async (url, init) => {
+        const type = init.headers['Content-Type'];
+        window.attempts.push([url.split('/').at(-1), type]);
+        if (type === 'text/plain') return Response.json({ error: '请发送 application/json', code: 'CONTENT_TYPE' }, { status: 415 });
+        if (url.includes('/pow')) return Response.json({ mode: 'click', minSolveMs: 0, prefix: '0'.repeat(32), bits: 0, expiresInMs: 30000 });
+        return Response.json({ token: 'a'.repeat(64), expiresInMs: 30000, usableAfterMs: 0 });
+      },
+    });
+  });
+  await page.locator(widget).click({ delay: 60 });
+  await expect(page.locator(widget)).toHaveClass(/verified/);
+  expect(await page.evaluate(() => attempts)).toEqual([
+    ['pow?action=default', 'text/plain'], ['pow?action=default', 'application/json'],
+    ['verify', 'text/plain'], ['verify', 'application/json'],
+  ]);
+});
+
+test('信誉查询在首次求解期间完成时自动提高 PoW 并重试，不需要再次点击', async ({ page }) => {
+  await page.goto('/test');
+  await page.evaluate(() => {
+    window.counts = { pow: 0, verify: 0 };
+    window.prefixes = [];
+    window.widget = Captcha.render('#one', { apiUrl: '/click/v1', prewarm: false,
+      fetch: async url => {
+        if (url.includes('/pow')) {
+          counts.pow++;
+          const prefix = String(counts.pow).repeat(32).slice(0, 32);
+          prefixes.push(prefix);
+          return Response.json({ mode: 'click', minSolveMs: 0, prefix, bits: counts.pow === 1 ? 0 : 2, expiresInMs: 30000 });
+        }
+        counts.verify++;
+        if (counts.verify === 1) return Response.json({ code: 'POW_RETRY', error: '风险核验已完成，需要重新计算验证凭证' }, { status: 409 });
+        return Response.json({ token: 'a'.repeat(64), expiresInMs: 30000, usableAfterMs: 0 });
+      },
+    });
+  });
+  await page.locator(widget).click({ delay: 60 });
+  await expect(page.locator(widget)).toHaveClass(/verified/);
+  const state = await page.evaluate(() => ({ counts, prefixes }));
+  expect(state.counts).toEqual({ pow: 2, verify: 2 });
+  expect(state.prefixes[0]).not.toBe(state.prefixes[1]);
+});
+
 test('单击重置后聚焦预热，成功反馈与等待并行且不提前交付令牌', async ({ page }) => {
   await page.goto('/test');
   await page.evaluate(() => {

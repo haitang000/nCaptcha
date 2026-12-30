@@ -1,6 +1,34 @@
 import { test, expect } from '@playwright/test';
 import crypto from 'node:crypto';
 
+test('跨域页面使用内联 Worker，不请求远程 Worker 脚本', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  const issued = page.waitForRequest(request => request.method() === 'POST' && request.url().includes('/captcha/v1/pow'));
+  await page.addInitScript(() => {
+    window.workerLog = [];
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      constructor(url, options) {
+        super(url, options);
+        const record = { url: String(url), messages: 0, results: 0 };
+        window.workerLog.push(record);
+        this.addEventListener('message', () => record.results++);
+        this.record = record;
+      }
+      postMessage(...args) { this.record.messages++; return super.postMessage(...args); }
+    };
+  });
+  await page.goto('http://127.0.0.1:18878/test/form');
+  expect((await issued).headers()['content-type']).toBe('text/plain');
+  await expect.poll(() => page.evaluate(() => workerLog[0]?.results)).toBe(1);
+  const workers = await page.evaluate(() => workerLog);
+  expect(workers).toHaveLength(1);
+  expect(workers[0].url).toMatch(/^blob:/);
+  expect(workers[0].messages).toBe(1);
+  expect(requests.some(url => url.endsWith('/pow-worker.js'))).toBe(false);
+});
+
 test('等待 PoW 参数时并行加载 Worker，重置时释放它', async ({ page }) => {
   await page.goto('/test');
   const script = page.waitForRequest('**/pow-worker.js', { timeout: 5000 });

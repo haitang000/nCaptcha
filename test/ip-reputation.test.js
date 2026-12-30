@@ -81,6 +81,21 @@ test('风险分增加 PoW，代理标记本身不拦截，也不跳过图片和�
   assert.equal((await capped.captcha.createPow(context)).bits, 28);
 });
 
+test('慢速信誉查询不阻塞首次 PoW，核验发现风险升高后必须重新求解', async t => {
+  let finish;
+  const f = fixture({ ipqs: { apiKey, fetch: () => new Promise(resolve => { finish = resolve; }) } });
+  t.after(() => f.close());
+  const first = await f.captcha.createPow(context);
+  assert.equal(first.bits, 3);
+  const rejected = f.captcha.verifyBehavior({ ...context, pow: { prefix: first.prefix, nonce: nonceFor(first) } });
+  finish(response(90));
+  await assert.rejects(rejected, code('POW_RETRY'));
+  const second = await f.captcha.createPow(context);
+  assert.equal(second.bits, 7);
+  const { challenge } = await f.captcha.verifyBehavior({ ...context, pow: { prefix: second.prefix, nonce: nonceFor(second) } });
+  assert.ok(challenge);
+});
+
 test('可配置拦截阈值在 PoW、换取挑战和签发令牌前执行，客户端不能覆盖', async t => {
   let score = 90;
   const f = fixture({ ipqs: { apiKey, cacheTtlMs: 1, blockScore: 90, fetch: async () => response(score) } }); t.after(() => f.close());

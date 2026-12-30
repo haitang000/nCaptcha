@@ -7,6 +7,8 @@ const blackboxEngine = createCaptcha({ reputationProvider: 'blackbox', blackbox:
 const blackboxRisk = await blackboxEngine.checkIpReputation({ ip: '8.8.8.8' });
 const listed: boolean | undefined = blackboxRisk.listed;
 await blackboxEngine.close();
+const toggleEngine = createCaptcha({ ipReputationEnabled: true });
+await toggleEngine.close();
 const riskEngine = createCaptcha({ ipqs: { apiKey: 'server-only', timeoutMs: 2500, blockScore: 90, strictness: 0 } });
 const ipRisk = await riskEngine.checkIpReputation({ ip: '8.8.8.8' });
 const fraudScore: number | null = ipRisk.fraudScore;

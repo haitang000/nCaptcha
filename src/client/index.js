@@ -2,7 +2,7 @@ import { createTracking, createChallengeTracking, createClickTracking } from './
 import { isSliderKey, keyboardValue } from './keyboard.js';
 import { createChallengeView, validChallenge } from './challenge-view.js';
 import { showLoading, expandChallenge, shakeDialog } from './launch.js';
-import { startPowWorker, solvePow, delay, abortError } from './pow.js';
+import { startPowWorker, stopPowWorker, solvePow, delay, abortError } from './pow.js';
 import { createAgentTrap } from './agent-trap.js';
 
 const defaultAssets = new URL('./', import.meta.url).href;
@@ -16,6 +16,10 @@ export function render(container, options = {}) {
   if (!(container instanceof HTMLElement)) throw new TypeError('container 必须为元素或有效选择器');
   const apiUrl = new URL(options.apiUrl ?? '/captcha/v1', document.baseURI).href.replace(/\/$/, '');
   const assets = new URL(options.assetBaseUrl ?? defaultAssets, document.baseURI).href.replace(/\/?$/, '/');
+  const workerUrl = options.workerUrl ?? new URL('pow-worker.js', assets).href;
+  const inlineWorker = typeof __NCAPTCHA_POW_WORKER_SOURCE__ === 'string'
+    && options.workerUrl === undefined && new URL(workerUrl).origin !== new URL(document.baseURI).origin
+    ? __NCAPTCHA_POW_WORKER_SOURCE__ : '';
   const action = options.action ?? 'default';
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(action)) throw new TypeError('action 格式不正确');
   const validIntent = value => typeof value === 'string' && /^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(value);
@@ -83,9 +87,16 @@ export function render(container, options = {}) {
     try {
       const pending = (async () => {
         const agent = body !== undefined && ['/verify', '/challenge'].includes(path) ? agentSignal() : '';
-        const response = await (options.fetch ?? fetch)(apiUrl + path, { method: body === undefined ? 'GET' : 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', signal: transport.signal,
-          headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify({ ...body, ...(agent ? { agentSignal: agent } : {}), ...(activeIntent ? { intent: activeIntent } : {}), action }) });
-        const data = await response.json();
+        const payload = body === undefined ? undefined : JSON.stringify({ ...body, ...(agent ? { agentSignal: agent } : {}), ...(activeIntent ? { intent: activeIntent } : {}), action });
+        const send = contentType => (options.fetch ?? fetch)(apiUrl + path, { method: body === undefined ? 'GET' : 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', signal: transport.signal,
+          headers: body === undefined ? undefined : { 'Content-Type': contentType }, body: payload });
+        let response = await send('text/plain');
+        let data = await response.json();
+        // 旧版服务只接受 application/json；升级过渡期仅在这种情况下增加一次兼容请求。
+        if (body !== undefined && response.status === 415 && data.code === 'CONTENT_TYPE') {
+          response = await send('application/json');
+          data = await response.json();
+        }
         if (!response.ok) {
           if (!transport.signal.aborted && data.code === 'BOT_DETECTED') agentSignal.detect(data.source ?? 'automated-agent');
           throw new CaptchaClientError(data.error || '验证请求失败', data.code, { status: response.status, triesRemaining: data.triesRemaining, retryAfterMs: data.retryAfterMs, bot: data.bot, source: data.source });
@@ -126,7 +137,7 @@ export function render(container, options = {}) {
           activeIntent = intent;
         } finally { clearTimeout(timer); signal.removeEventListener('abort', aborted); }
       }
-      const pending = startPowWorker(options.workerUrl ?? new URL('pow-worker.js', assets).href);
+      const pending = startPowWorker(workerUrl, inlineWorker);
       try {
         const proof = await request(`/pow?action=${encodeURIComponent(action)}`, { hints: tracking.getHints() }, signal);
         if (signal.aborted) throw abortError();
@@ -140,7 +151,7 @@ export function render(container, options = {}) {
         if (signal.aborted) throw abortError();
         prepared = { pow: { prefix: proof.prefix, nonce }, deadline, click, readyAt };
         return prepared.pow;
-      } finally { pending?.worker?.terminate(); }
+      } finally { stopPowWorker(pending); }
     })();
     proofTask = job;
     void job.finally(() => { if (proofTask === job) proofTask = null; }).catch(() => {});
@@ -414,20 +425,31 @@ export function render(container, options = {}) {
     if (task) return task;
     const signal = controller.signal;
     const job = (async () => {
-      let loading, cancelled = false, click = false;
+      let loading, cancelled = false, click = false, result;
       state('loading', '正在验证');
       try {
         if (signal.aborted) throw abortError();
         if (trigger) loading = showLoading(root, signal, () => { cancelled = true; reset(); }, motion());
-        const pow = await prepareProof(signal);
-        if (signal.aborted) throw abortError();
-        const { readyAt } = prepared;
-        click = prepared.click;
-        if (click && !activation && !agentSignal()) throw new CaptchaClientError('请点击验证按钮，或聚焦后按回车或空格', 'CLICK_REQUIRED');
-        prepared = null;
-        if (readyAt > performance.now()) await delay(readyAt - performance.now() + 5, signal);
-        const behavior = click ? activation : { trajectory: tracking.getTrajectory(), formBehavior: tracking.getFormBehavior(), hints: tracking.getHints() };
-        let result = await request('/verify', { pow, ...behavior }, signal);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const pow = await prepareProof(signal);
+            if (signal.aborted) throw abortError();
+            const { readyAt } = prepared;
+            click = prepared.click;
+            if (click && !activation && !agentSignal()) throw new CaptchaClientError('请点击验证按钮，或聚焦后按回车或空格', 'CLICK_REQUIRED');
+            prepared = null;
+            if (readyAt > performance.now()) await delay(readyAt - performance.now() + 5, signal);
+            const behavior = click ? activation : { trajectory: tracking.getTrajectory(), formBehavior: tracking.getFormBehavior(), hints: tracking.getHints() };
+            result = await request('/verify', { pow, ...behavior }, signal);
+            break;
+          } catch (error) {
+            if (!signal.aborted && error.code === 'POW_RETRY' && attempt < 2) {
+              prepared = null;
+              continue;
+            }
+            throw error;
+          }
+        }
         if (signal.aborted) throw abortError();
         if (click && result.challenge) throw new CaptchaClientError('单击验证响应无效');
         if (result.challenge) {

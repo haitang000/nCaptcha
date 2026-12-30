@@ -55,10 +55,16 @@ test('Web Request/Response 适配器执行严格验证和受保护的核验', as
   const handle = createFetchHandler(f.captcha, { secret, allowedOrigins: ['https://app.example'], getIp: () => context.ip });
   const req = (path, body, headers = {}) => new Request('https://captcha.example/captcha/v1' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   const pow = await (await handle(req('/pow?action=login'))).json();
+  const plain = await handle(new Request('https://captcha.example/captcha/v1/pow?action=login', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain', Origin: 'https://app.example' }, body: JSON.stringify({ action: 'login' }),
+  }));
+  assert.equal(plain.status, 200);
+  assert.equal(plain.headers.get('Access-Control-Allow-Origin'), 'https://app.example');
   const { challenge } = await (await handle(req('/verify', { action: 'login', pow: { prefix: pow.prefix, nonce: nonceFor(pow) }, ip: '1.1.1.1' }))).json();
   const result = await (await handle(req('/challenge', { action: 'login', id: challenge.id, angle: -f.answer(challenge.id), trajectory: challengeTrajectory }))).json();
   const data = { token: result.token, ...context };
   assert.equal((await handle(req('/siteverify', data))).status, 401);
+  assert.equal((await handle(req('/siteverify', data, { Authorization: `Bearer ${secret}`, 'Content-Type': 'text/plain' }))).status, 415);
   assert.equal((await handle(req('/siteverify', data, { Authorization: `Bearer ${secret}`, Origin: 'https://app.example' }))).status, 403);
   assert.equal((await (await handle(req('/siteverify', data, { Authorization: `Bearer ${secret}` }))).json()).success, true);
   assert.equal((await (await handle(req('/siteverify', data, { Authorization: `Bearer ${secret}` }))).json()).success, false);
@@ -76,7 +82,7 @@ test('Web 适配器白名单、预检、静态资源及请求格式与限流', a
   assert.equal(await asset.text(), 'captcha.js'); assert.equal(asset.headers.get('Cross-Origin-Resource-Policy'), 'cross-origin');
   assert.equal(await (await handle(request('/captcha/assets/captcha.js', { method: 'HEAD' }))).text(), '');
   assert.equal(await handle(request('/captcha/assets/puzzles.js')), null);
-  assert.equal((await handle(request('/captcha/v1/verify', { method: 'POST', body: '{}' }))).status, 415);
+  assert.equal((await handle(request('/captcha/v1/verify', { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body: '{}' }))).status, 415);
   assert.equal((await handle(request('/captcha/v1/pow'))).status, 200);
   const limited = await handle(request('/captcha/v1/pow'));
   assert.equal(limited.status, 429); assert.ok(limited.headers.get('Retry-After'));
